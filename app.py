@@ -700,11 +700,10 @@ if view == "next":
     now = pd.Timestamp.now(tz="UTC")
     upcoming = df[df["approach_utc"] >= now].sort_values("approach_utc")
     if not upcoming.empty:
-        line = "Next up: " + describe(upcoming.iloc[0]) + "."
+        st.markdown("### Next up: " + describe(upcoming.iloc[0]) + ".")
         nearest = upcoming.loc[upcoming["miss_ld"].idxmin()]
         if nearest.name != upcoming.index[0]:
-            line += " Closest still to come: " + describe(nearest) + "."
-        st.markdown(f"### {line}")
+            st.markdown("Closest still to come: " + describe(nearest) + ".")
 
 # ---- summary numbers -------------------------------------------------------
 c1, c2, c3, c4, c5, c6 = st.columns(6)
