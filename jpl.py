@@ -15,8 +15,10 @@ on the primary designation ('des'), the hazard and albedo lists on the full name
 import json
 import logging
 import math
+import re
 from datetime import datetime, timezone
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -32,6 +34,79 @@ AU_KM = 149_597_870.7
 # list is partial, so the app covers passes inside 0.2 AU (about 78 lunar distances).
 MAX_DIST_AU = 0.2
 ALBEDO_DARK, ALBEDO_BRIGHT = 0.05, 0.25
+# JPL stores passes near the Moon only out to 0.01 AU (about 1.5 million km).
+MOON_MAX_DIST_AU = 0.01
+
+# TAI minus UTC in seconds, from the date each leap second took effect (IERS Bulletin C).
+# None has been added since 2017. If one is announced, add it here.
+LEAP_SECONDS = [
+    ("1972-01-01", 10), ("1972-07-01", 11), ("1973-01-01", 12), ("1974-01-01", 13),
+    ("1975-01-01", 14), ("1976-01-01", 15), ("1977-01-01", 16), ("1978-01-01", 17),
+    ("1979-01-01", 18), ("1980-01-01", 19), ("1981-07-01", 20), ("1982-07-01", 21),
+    ("1983-07-01", 22), ("1985-07-01", 23), ("1988-01-01", 24), ("1990-01-01", 25),
+    ("1991-01-01", 26), ("1992-07-01", 27), ("1993-07-01", 28), ("1994-07-01", 29),
+    ("1996-01-01", 30), ("1997-07-01", 31), ("1999-01-01", 32), ("2006-01-01", 33),
+    ("2009-01-01", 34), ("2012-07-01", 35), ("2015-07-01", 36), ("2017-01-01", 37),
+]
+_LEAP_T = pd.to_datetime([d for d, _ in LEAP_SECONDS], utc=True).as_unit("ns").asi8
+_LEAP_S = np.array([s for _, s in LEAP_SECONDS], dtype=float)
+TT_MINUS_TAI = 32.184
+
+
+def tdb_to_utc(times):
+    """Convert TDB times (a tz-aware Series labeled UTC) to real UTC.
+
+    TDB minus UTC is 32.184 s plus the leap seconds so far: 69.184 s since 2017. TDB and
+    TT differ by under 2 ms, which is ignored. Before 1972 UTC had no leap seconds, so
+    10 s is used there, close enough at the one minute precision JPL gives.
+    """
+    t = pd.Series(pd.to_datetime(times, utc=True)).dt.as_unit("ns")
+    ns = t.astype("int64").to_numpy()
+    idx = np.searchsorted(_LEAP_T, ns, side="right") - 1
+    leap = np.where(idx >= 0, _LEAP_S[np.clip(idx, 0, None)], 10.0)
+    out = pd.to_datetime(ns - np.round((TT_MINUS_TAI + leap) * 1e9).astype("int64"), utc=True, unit="ns")
+    return pd.Series(out, index=getattr(times, "index", None))
+
+
+# Comet designations have a letter and a slash: 'P/2021 N1', '169P/NEAT', 'C/2023 A3'.
+# 'A/' is an asteroid on a comet-like orbit, and 'I/' an interstellar object.
+_KIND = re.compile(r"(?:^|\d|\s)([PCDXIA])/")
+
+
+def object_kind(full_name):
+    m = _KIND.search(str(full_name).strip())
+    if not m:
+        return "Asteroid"
+    return {"A": "Asteroid", "I": "Interstellar object"}.get(m.group(1), "Comet")
+
+
+# JPL's orbit condition code, 0 to 9. It measures how uncertain the orbit is along its path.
+ORBIT_QUALITY = {0: "excellent", 1: "excellent", 2: "very good", 3: "good", 4: "fair",
+                 5: "fair", 6: "poor", 7: "poor", 8: "very poor", 9: "very poor"}
+
+
+def orbit_quality_label(code):
+    try:
+        c = int(str(code).strip()[:1])
+    except (TypeError, ValueError):
+        return ""
+    return f"{c} ({ORBIT_QUALITY[c]})" if c in ORBIT_QUALITY else ""
+
+
+def found_label(days):
+    """Days from first sighting to closest approach, as words."""
+    if days is None or not np.isfinite(days):
+        return ""
+    d = int(days)
+    if d == 0:
+        return "same day"
+    when = "before" if d > 0 else "after"
+    d = abs(d)
+    if d >= 730:
+        return f"{d / 365.25:.0f} years {when}"
+    if d >= 60:
+        return f"{d / 30.44:.0f} months {when}"
+    return f"{d} day{'s' if d != 1 else ''} {when}"
 
 
 def size_from_h(h, albedo):
@@ -106,14 +181,17 @@ def _get_json(url, params, session, label, cache=True, expect_data=True):
 
 CAD_COLUMNS = [
     "des", "full_name", "name", "orbit_id", "approach_time", "date", "miss_km", "miss_ld",
-    "miss_min_ld", "miss_max_ld", "speed_kms", "time_sigma_min", "h_mag",
+    "miss_min_ld", "miss_max_ld", "speed_kms", "speed_inf_kms", "time_sigma_min", "h_mag",
     "diameter_measured_m", "diameter_sigma_m",
 ]
 
 
-def fetch_close_approaches(start, end, session=None):
-    """Every asteroid pass within 0.2 AU of Earth, start to end with both days included,
-    from JPL's close approach database. One call covers the whole range.
+def fetch_close_approaches(start, end, session=None, body="Earth", des=None):
+    """Every pass within 0.2 AU of Earth, start to end with both days included, from JPL's
+    close approach database. One call covers the whole range. Comets are included.
+
+    body="Moon" lists passes near the Moon instead (JPL keeps those out to 0.01 AU).
+    des limits the list to one object, for its full history and future.
 
     Times are TDB, JPL's time scale, about a minute ahead of UTC. Distances come with
     JPL's 3-sigma minimum and maximum, sizes with JPL's measured diameter where known.
@@ -121,13 +199,18 @@ def fetch_close_approaches(start, end, session=None):
     params = {
         "date-min": start.isoformat(),
         "date-max": f"{end.isoformat()}T23:59:59",   # JPL needs seconds; include the whole last day
-        "dist-max": str(MAX_DIST_AU),
+        "dist-max": str(MOON_MAX_DIST_AU if body == "Moon" else MAX_DIST_AU),
         "fullname": "true",
         "diameter": "true",
     }
+    if body != "Earth":
+        params["body"] = body
+    if des:
+        params["des"] = des
+    label = f"cad_{body}_{start}_{end}" + ("_" + re.sub(r"\W", "_", des) if des else "")
     # Ranges that reach today or later change as JPL refines orbits and finds new
     # asteroids, so only fully past ranges are cached (for the rest of the UTC day).
-    payload = _get_json(CAD_URL, params, session, f"cad_{start}_{end}", cache=end < today_utc())
+    payload = _get_json(CAD_URL, params, session, label, cache=end < today_utc())
     fields = payload.get("fields", [])
     rows = []
     for rec in payload.get("data", []):
@@ -150,6 +233,7 @@ def fetch_close_approaches(start, end, session=None):
             "miss_min_ld": (_num(r.get("dist_min")) or dist) * AU_KM / LUNAR_DISTANCE_KM,
             "miss_max_ld": (_num(r.get("dist_max")) or dist) * AU_KM / LUNAR_DISTANCE_KM,
             "speed_kms": _num(r.get("v_rel")),
+            "speed_inf_kms": _num(r.get("v_inf")),
             "time_sigma_min": parse_time_sigma(r.get("t_sigma_f")),
             "h_mag": _num(r.get("h")),
             "diameter_measured_m": d_km * 1000 if d_km is not None else None,
@@ -227,15 +311,62 @@ def fetch_albedo(session=None):
     return pd.to_numeric(df.set_index("full_name")["albedo"], errors="coerce")
 
 
-def build(cad, sentry=None, removed=None, hazardous=None, albedo=None):
+def fetch_orbit_info(session=None):
+    """For every near Earth object: first sighting, length of the observation record,
+    number of observations used and JPL's orbit condition code. Keyed by full name."""
+    df = _sbdb_query({"fields": "full_name,first_obs,last_obs,data_arc,condition_code,n_obs_used",
+                      "sb-group": "neo"}, session, "orbit_info")
+    return df.drop_duplicates("full_name").set_index("full_name")
+
+
+def lookup_object(name, session=None):
+    """JPL's Small-Body Database entry for one object: names, orbit, discovery and
+    physical data. Returns (entry, None), or (None, [(name, des), ...]) when the search
+    matches several objects, or (None, []) when it matches nothing."""
+    label = "object_" + re.sub(r"\W", "_", name.strip())
+    payload = _get_json(SBDB_URL, {"sstr": name.strip(), "phys-par": "1", "discovery": "1", "full-prec": "1"},
+                        session, label, expect_data=False)
+    if "object" in payload:
+        return payload, None
+    if "list" in payload:
+        return None, [(x.get("name", ""), x.get("pdes", "")) for x in payload["list"]]
+    return None, []
+
+
+def fetch_sentry_object(des, session=None):
+    """Sentry's detail for one object: a summary and its possible impact dates.
+    Returns (summary, impacts DataFrame), ({"removed": date}, None) for an object taken off
+    the list, or (None, None) for one that was never on it."""
+    label = "sentry_" + re.sub(r"\W", "_", des)
+    payload = _get_json(SENTRY_URL, {"des": des}, session, label, expect_data=False)
+    if "summary" in payload:
+        vi = pd.DataFrame(payload.get("data", []))
+        for col in ("ip", "ps", "energy"):
+            if col in vi:
+                vi[col] = pd.to_numeric(vi[col], errors="coerce")
+        return payload["summary"], vi
+    if "removed" in payload:
+        return {"removed": str(payload["removed"])[:10]}, None
+    if "not found" in str(payload.get("error", "")):
+        return None, None
+    raise RuntimeError(f"JPL's Sentry answer for {des} was not in the expected format.")
+
+
+def build(cad, sentry=None, removed=None, hazardous=None, albedo=None, orbit_info=None):
     """One row per pass with every column the dashboard uses.
 
     sentry, removed, hazardous and albedo may each be None when that source failed to
     load. The matching columns are then blank, never guessed.
     """
     df = cad.copy()
-    for col in ("diameter_measured_m", "diameter_sigma_m", "h_mag", "speed_kms", "time_sigma_min"):
+    for col in ("diameter_measured_m", "diameter_sigma_m", "h_mag", "speed_kms", "speed_inf_kms",
+                "time_sigma_min"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
+    df["kind"] = df["full_name"].map(object_kind)
+    comet = df["kind"] == "Comet"
+    # A comet's brightness is mostly gas and dust, so it says nothing reliable about size.
+    df.loc[comet, "h_mag"] = float("nan")
+    df["approach_utc"] = tdb_to_utc(df["approach_time"])
 
     # estimated size from brightness, the same way NeoWs does it
     df["diameter_min_m"] = df["h_mag"].map(lambda h: size_from_h(h, ALBEDO_BRIGHT))
@@ -249,6 +380,20 @@ def build(cad, sentry=None, removed=None, hazardous=None, albedo=None):
     # None means "unknown", not "not hazardous"
     df["hazardous"] = df["full_name"].isin(hazardous) if hazardous is not None else False
     df.attrs["hazard_known"] = hazardous is not None
+
+    # orbit quality and first sighting; blank when that list failed to load
+    info = orbit_info if orbit_info is not None else pd.DataFrame()
+    get = lambda col: df["full_name"].map(info[col]) if col in info else pd.Series(None, index=df.index)
+    df["first_obs"] = pd.to_datetime(get("first_obs"), errors="coerce")
+    # JPL leaves the arc blank for very short records, so fall back to last minus first sighting
+    span = (pd.to_datetime(get("last_obs"), errors="coerce") - df["first_obs"]).dt.days
+    df["data_arc_days"] = pd.to_numeric(get("data_arc"), errors="coerce").fillna(span)
+    df["n_obs_used"] = pd.to_numeric(get("n_obs_used"), errors="coerce")
+    df["condition_code"] = pd.to_numeric(get("condition_code").astype(str).str[:1], errors="coerce")
+    df["orbit_quality"] = df["condition_code"].map(orbit_quality_label)
+    ca_day = df["approach_utc"].dt.tz_localize(None).dt.normalize()
+    df["found_days_before"] = (ca_day - df["first_obs"]).dt.days
+    df["found"] = df["found_days_before"].map(found_label)
 
     if sentry is not None:
         df = df.merge(sentry.drop_duplicates("des"), on="des", how="left")

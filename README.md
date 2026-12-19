@@ -1,6 +1,6 @@
 # Near Earth Asteroid Tracker
 
-A Streamlit dashboard of every known asteroid passing within 0.2 AU of Earth (about 78 lunar distances) in a date range you pick. The pass list comes from JPL's close approach database, with JPL's impact risk list (Sentry), hazardous asteroid list and measured sizes joined on. NASA's NeoWs feed is used as a cross-check, and the dashboard shows where the two disagree.
+A Streamlit dashboard of every known asteroid and comet passing within 0.2 AU of Earth (about 78 lunar distances) in a date range you pick. The pass list comes from JPL's close approach database, with JPL's impact risk list (Sentry), hazardous asteroid list and measured sizes joined on. NASA's NeoWs feed is used as a cross-check, and the dashboard shows where the two disagree.
 
 ![dashboard screenshot](screenshot.png)
 
@@ -40,11 +40,22 @@ JPL is complete inside 0.2 AU: every NeoWs pass inside 0.2 AU in 2026 was found 
 
 ## What it shows
 
-- Every pass with its time, distance, speed and JPL's 3-sigma uncertainty in time and distance. Newly found asteroids can be uncertain by more than a day (323 of the 3,854 passes in 2026).
-- Size as a range estimated from brightness (albedo 0.05 to 0.25, the same formula NeoWs uses), or JPL's measured size where one exists, drawn as a diamond.
-- JPL's current "potentially hazardous" list, explained as a size and orbit rule, not a risk estimate.
-- JPL's Sentry impact risk list, with impact odds, Torino and Palermo ratings, and the date an object was removed from the list.
-- The cross-check with NeoWs: coverage, time disagreements, duplicates, renamed objects.
+The views are picked at the top of the page. The page address keeps the view, dates, time zone and filters, so any view can be shared as a link. Dates can span up to a year.
+
+- **Coming up.** Passes still to come, soonest first, with a countdown.
+- **Charts.** Miss distance vs size, and a timeline.
+- **All passes.** Every column, sortable, with a CSV download. Each row in the download carries its source, the retrieval time and JPL's orbit ID, so the numbers can be traced and cited.
+- **Near the Moon.** Passes within 0.01 AU of the Moon, the range JPL keeps for it.
+- **Look up an object.** Any asteroid or comet by name, number or designation. It shows the discovery, orbit quality, how long it has been observed, its orbit, its Sentry impact risk with each possible impact date, and every close approach to Earth from 1900 to 2200. It also answers "can I see it?" for any pass, using JPL Horizons. That gives the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves. With a location entered (never saved in the link), it also checks height above your horizon and whether the Sun is down.
+- **NeoWs cross-check.** Coverage, time disagreements, duplicates and renamed objects. It runs on its own for ranges up to 31 days and can be turned on for longer ones.
+
+Across the views, each pass has
+
+- its time in UTC, your local time or TDB, plus JPL's 3-sigma uncertainty in time and distance. Newly found asteroids can be uncertain by more than a day (323 of the 3,854 passes in 2026).
+- JPL's orbit quality (condition code 0 to 9) and when the object was first seen relative to the pass.
+- its size, as a range estimated from brightness (albedo 0.05 to 0.25, the same formula NeoWs uses), or JPL's measured size where one exists. Comets get no size estimate, because their brightness is mostly gas and dust.
+- JPL's "potentially hazardous" flag, explained as a size and orbit rule, not a risk estimate, plus its Sentry status with impact odds, Torino and Palermo ratings.
+- its speed relative to Earth, and its speed without Earth's pull (v-infinity).
 
 ## Decisions worth knowing about
 
@@ -56,17 +67,22 @@ JPL is complete inside 0.2 AU: every NeoWs pass inside 0.2 AU in 2026 was found 
 
 **Caching.** JPL's reference lists are cached once per UTC day. Close approach ranges that reach today or later are always fetched fresh, because JPL keeps refining orbits and finding asteroids. Past NeoWs weeks are re-fetched after a day. Cache files are written whole or not at all, so two visitors can't leave a half written file.
 
-**Times and distances.** Times are TDB, JPL's time scale, about a minute ahead of UTC. Distances are from Earth's center. One lunar distance is taken as 384,400 km.
+**Times and distances.** JPL computes times in TDB. The app converts them to UTC by subtracting 32.184 seconds plus the leap seconds so far, which comes to 69.184 seconds since 2017. TDB and TT differ by under 2 ms, which is ignored. Distances are from the center of Earth or the Moon. One lunar distance is taken as 384,400 km.
+
+**Visibility.** Brightness comes from Horizons, which predicts it from the object's absolute magnitude. Real asteroids often differ by half a magnitude or more. A moment counts as observable when the object is at least 40° from the Sun in the sky. With a location, it also has to be 15° above the horizon with the Sun down (night, or nautical or astronomical twilight). The equipment guide is a rough rule of thumb.
 
 ## A finding
 
 Brightness estimates miss more often than you'd think. Of the 37 asteroids with a measured size that passed within 0.2 AU in 2026, 20 fell outside the estimated range. Asteroid 1998 WT24 is estimated at 662 to 1,479 m but measures 432 m, because its surface is unusually reflective (albedo 0.65).
 
+Close passes are mostly found late. Of the 173 passes closer than the Moon in 2026, 67 were first seen after the asteroid had already passed. Another 100 were first seen less than a week before. Only 6 were seen more than a week ahead.
+
 ## Data
 
 - JPL close approach data, `https://ssd-api.jpl.nasa.gov/cad.api`
 - JPL Sentry, `https://ssd-api.jpl.nasa.gov/sentry.api`, including its list of removed objects
-- JPL Small-Body Database, `https://ssd-api.jpl.nasa.gov/sbdb_query.api` (hazardous list, albedos) and `sbdb.api` (current names)
+- JPL Small-Body Database, `https://ssd-api.jpl.nasa.gov/sbdb_query.api` (hazardous list, albedos, orbit quality, first sighting) and `sbdb.api` (object lookups, current names)
+- JPL Horizons, `https://ssd.jpl.nasa.gov/api/horizons.api` (sky position and brightness)
 - NASA NeoWs feed, `https://api.nasa.gov/neo/rest/v1/feed`
 
 ## Files
@@ -74,8 +90,13 @@ Brightness estimates miss more often than you'd think. Of the 37 asteroids with 
 - `jpl.py` fetches the JPL data and builds one row per pass
 - `neo.py` fetches the NeoWs feed and holds the name helpers
 - `crosscheck.py` matches NeoWs to JPL and reports the differences
+- `visibility.py` asks JPL Horizons where an object will be in the sky and how bright
 - `app.py` is the dashboard
 - `tests/` covers parsing, joins, the cross-check's real edge cases, caching, failures and the dashboard itself, run headless
+
+## Disclaimer
+
+This is an independent project, not an official NASA or JPL product, and is not endorsed by either. For authoritative data use JPL's CNEOS site, cneos.jpl.nasa.gov.
 
 ## What I'd do differently
 

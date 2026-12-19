@@ -6,11 +6,13 @@ from streamlit.testing.v1 import AppTest
 
 import jpl
 import neo
+import visibility
 from tests.test_jpl import JplSession
 
 REAL = {name: getattr(jpl, name) for name in
         ("fetch_close_approaches", "fetch_sentry", "fetch_sentry_removed", "fetch_hazardous",
-         "fetch_albedo", "current_designations")}
+         "fetch_albedo", "fetch_orbit_info", "lookup_object", "fetch_sentry_object", "current_designations")}
+REAL_EPHEMERIS = visibility.ephemeris
 
 
 def fake_neows(start, end):
@@ -21,21 +23,27 @@ def fake_neows(start, end):
     return neo.add_derived(df)
 
 
-def run(monkeypatch, tmp_path, down=(), clear=True, **toggles):
+def run(monkeypatch, tmp_path, down=(), clear=True, params=None, **toggles):
     """down: names of sources that should fail, from 'cad', 'sentry', 'removed', 'pha',
-    'albedo', 'neows'."""
+    'albedo', 'orbit', 'object', 'neows', 'horizons'. params: the page address's query."""
     if clear:
         st.cache_data.clear()
     monkeypatch.setattr(jpl, "CACHE_DIR", tmp_path / "_".join(sorted(down)))
     sources = {"fetch_close_approaches": "cad", "fetch_sentry": "sentry",
-               "fetch_sentry_removed": "removed", "fetch_hazardous": "pha", "fetch_albedo": "albedo"}
+               "fetch_sentry_removed": "removed", "fetch_hazardous": "pha", "fetch_albedo": "albedo",
+               "fetch_orbit_info": "orbit", "lookup_object": "object", "fetch_sentry_object": "sentry"}
     for fn, key in sources.items():
         session = JplSession(fail=key in down)
         real = REAL[fn]
         if fn == "fetch_close_approaches":
-            monkeypatch.setattr(jpl, fn, lambda s, e, session=None, real=real, sess=session: real(s, e, sess))
+            monkeypatch.setattr(jpl, fn, lambda s, e, session=None, real=real, sess=session, **kw: real(s, e, sess, **kw))
+        elif fn in ("lookup_object", "fetch_sentry_object"):
+            monkeypatch.setattr(jpl, fn, lambda name, session=None, real=real, sess=session: real(name, sess))
         else:
             monkeypatch.setattr(jpl, fn, lambda session=None, real=real, sess=session: real(sess))
+    hz = JplSession(fail="horizons" in down)
+    monkeypatch.setattr(visibility, "ephemeris",
+                        lambda *a, session=None, **kw: REAL_EPHEMERIS(*a, session=hz, **kw))
     monkeypatch.setattr(jpl, "current_designations", lambda names, session=None: {})
     if "neows" in down:
         def broken(s, e):
@@ -44,6 +52,8 @@ def run(monkeypatch, tmp_path, down=(), clear=True, **toggles):
     else:
         monkeypatch.setattr(neo, "fetch_range", fake_neows)
     at = AppTest.from_file("../app.py", default_timeout=30)
+    for k, v in (params or {}).items():
+        at.query_params[k] = v
     at.run()
     for label, value in toggles.items():
         next(t for t in at.toggle if t.label == label).set_value(value)
@@ -69,6 +79,7 @@ def test_app_renders(monkeypatch, tmp_path):
     assert m["Potentially hazardous"] == "1"
     assert m["On impact risk list"] == "1"
     assert m["Largest"] == "432 m"
+    at = run(monkeypatch, tmp_path, params={"v": "check"})
     assert "NeoWs lists 1 of the 3 passes" in text(at)
 
 
@@ -89,7 +100,7 @@ def test_optional_jpl_source_down_shows_unknown(monkeypatch, tmp_path, source, l
 
 
 def test_works_without_neows(monkeypatch, tmp_path):
-    at = run(monkeypatch, tmp_path, down=("neows",))
+    at = run(monkeypatch, tmp_path, down=("neows",), params={"v": "check"})
     assert not at.exception and not at.error
     assert metrics(at)["Passes"] == "3"
     assert "cross-check was skipped" in text(at)
@@ -108,3 +119,86 @@ def test_filters(monkeypatch, tmp_path):
     at = run(monkeypatch, tmp_path, **{"Only on JPL's impact risk list": True,
                                        "Only potentially hazardous": True})
     assert any("No asteroids match" in i.value for i in at.info)
+
+
+@pytest.mark.parametrize("view", ["next", "charts", "table", "moon", "check"])
+def test_every_view_renders(monkeypatch, tmp_path, view):
+    at = run(monkeypatch, tmp_path, params={"v": view})
+    assert not at.exception and not at.error
+
+
+def test_coming_up_shows_only_future_passes(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "next"})
+    df = at.dataframe[0].value
+    assert len(df) >= 1 and (df["countdown"] != "passed").all()
+    assert df["countdown"].str.startswith("in ").all()
+
+
+def test_filters_come_from_the_page_address(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"haz": "1"})
+    assert metrics(at)["Passes"] == "1"
+    at = run(monkeypatch, tmp_path, params={"maxld": "1"})
+    assert metrics(at)["Passes"] == "1"
+    at = run(monkeypatch, tmp_path, params={"q": "wt24"})
+    assert metrics(at)["Passes"] == "1"
+    at = run(monkeypatch, tmp_path, params={"minm": "400"})
+    assert metrics(at)["Passes"] == "1"
+
+
+def test_settings_are_written_to_the_page_address(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "table"}, **{"Only potentially hazardous": True})
+    at.selectbox(key="tz").set_value("tdb").run()
+    qp = {k: (v[0] if isinstance(v, list) else v) for k, v in at.query_params.items()}
+    assert qp["v"] == "table" and qp["haz"] == "1" and qp["tz"] == "tdb"
+    assert "from" in qp and "to" in qp
+
+
+def test_time_zone_choice_changes_the_column(monkeypatch, tmp_path):
+    for tz, label in (("utc", "(UTC)"), ("tdb", "(TDB)")):
+        at = run(monkeypatch, tmp_path, params={"v": "table", "tz": tz})
+        assert label in str(at.dataframe[0].proto.columns)
+
+
+def test_download_has_source(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "table"})
+    assert any("Download" in b.label for b in at.get("download_button"))
+
+
+def test_long_range_turns_crosscheck_off(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "check", "from": "2026-01-01", "to": "2026-12-31"})
+    assert "turned off" in text(at)
+
+
+def test_range_limit(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"from": "2026-01-01", "to": "2027-06-01"})
+    assert any("366 days" in w.value for w in at.warning)
+
+
+def test_disclaimer_on_every_page(monkeypatch, tmp_path):
+    for view in ("next", "object"):
+        at = run(monkeypatch, tmp_path, params={"v": view})
+        assert any("not an official NASA or JPL product" in c.value for c in at.caption)
+
+
+def test_object_page(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342"})
+    assert not at.exception and not at.error
+    m = metrics(at)
+    assert m["Orbit quality"] == "0" and m["Size"] == "432 m"
+    assert any(c.value.startswith("excellent") for c in at.caption)
+    assert "Not on JPL's Sentry" in text(at)
+    assert "magnitude" in text(at) and "**12.5**" in text(at)
+
+
+def test_object_page_ambiguous_and_missing(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "2026"})
+    assert "more than one object" in text(at) and len(at.button) >= 2
+    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "nothing"})
+    assert any("has nothing called" in w.value for w in at.warning)
+
+
+def test_object_page_when_horizons_is_down(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, down=("horizons",), params={"v": "object", "obj": "33342"})
+    assert not at.exception
+    assert any("Horizons" in w.value for w in at.warning)
+    assert metrics(at)["Orbit quality"] == "0"

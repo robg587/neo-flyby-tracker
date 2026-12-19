@@ -1,35 +1,67 @@
-"""Streamlit dashboard for asteroids passing Earth. Run with: streamlit run app.py"""
+"""Streamlit dashboard for asteroids and comets passing Earth. Run with: streamlit run app.py"""
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
+import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 import crosscheck
 import jpl
 import neo
+import visibility
 
 logging.basicConfig(level=logging.INFO)
 
-HAZARD_COLORS = {"Potentially hazardous": "#d62728", "Not hazardous": "#1f77b4"}
+HAZARD_COLORS = {"Potentially hazardous": "#d62728", "Not hazardous": "#1f77b4", "Comet": "#7f7f7f"}
 MEASURED = "Measured (JPL database)"
 ESTIMATED = "Estimated from brightness"
-MAX_DAYS = 62
+MAX_DAYS = 366
+AUTO_CROSSCHECK_DAYS = 31    # longer ranges need many NeoWs calls, so the check is opt in
+VIEWS = {"next": "Coming up", "charts": "Charts", "table": "All passes", "moon": "Near the Moon",
+         "object": "Look up an object", "check": "NeoWs cross-check"}
+TZ = {"utc": "UTC", "local": "My local time", "tdb": "TDB (JPL's time scale)"}
+SOURCE = ("JPL Solar System Dynamics and CNEOS, close approach database "
+          "(https://ssd-api.jpl.nasa.gov/cad.api)")
+DISCLAIMER = ("This is an independent project, not an official NASA or JPL product, and is not "
+              "endorsed by either. For authoritative data use JPL's CNEOS site (cneos.jpl.nasa.gov).")
 
 st.set_page_config(page_title="Asteroid Tracker", page_icon="☄️", layout="wide")
-st.title("☄️ Near Earth Asteroid Tracker")
-st.caption(
-    "Every known asteroid passing within 0.2 AU of Earth (about 78 lunar distances), from JPL's "
-    "close approach database, cross-checked against NASA's NeoWs feed."
-)
 
 
-# Each source is cached on its own. Streamlit never caches a call that raised, so a brief
-# outage is retried on the next page load instead of sticking around.
+# ---- the page address holds the view and filters, so links can be shared ------
+def _qp(key, default, cast=str):
+    try:
+        return cast(st.query_params[key]) if key in st.query_params else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _init(key, value):
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+today = neo.today_utc()
+_start = _qp("from", today, date.fromisoformat)
+_end = _qp("to", _start + timedelta(days=6), date.fromisoformat)
+_init("view", _qp("v", "next") if _qp("v", "next") in VIEWS else "next")
+_init("dates", (_start, max(_end, _start)))
+_init("tz", _qp("tz", "utc") if _qp("tz", "utc") in TZ else "utc")
+_init("haz", _qp("haz", "0") == "1")
+_init("sentry", _qp("sentry", "0") == "1")
+_init("q", _qp("q", ""))
+_init("maxld", max(_qp("maxld", 0.0, float), 0.0))
+_init("minm", max(_qp("minm", 0.0, float), 0.0))
+_init("obj", _qp("obj", ""))
+
+
+# ---- data loaders. Each is cached on its own. Streamlit never caches a call that raised,
+# so a brief outage is retried on the next page load instead of sticking around.
 @st.cache_data(ttl=3600, show_spinner="Asking JPL for close approaches...")
-def load_passes(start, end):
-    return jpl.fetch_close_approaches(start, end), datetime.now(timezone.utc)
+def load_passes(start, end, body="Earth"):
+    return jpl.fetch_close_approaches(start, end, body=body), datetime.now(timezone.utc)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL for impact risk...")
@@ -52,6 +84,11 @@ def load_albedo():
     return jpl.fetch_albedo()
 
 
+@st.cache_data(ttl=24 * 3600, show_spinner="Asking JPL how well each orbit is known...")
+def load_orbit_info():
+    return jpl.fetch_orbit_info()
+
+
 @st.cache_data(ttl=3600, show_spinner="Cross-checking with NASA's NeoWs feed...")
 def load_neows(start, end):
     return neo.fetch_range(start, end)
@@ -60,6 +97,26 @@ def load_neows(start, end):
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
 def resolve(names):
     return jpl.current_designations(list(names))
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner="Looking it up in JPL's Small-Body Database...")
+def load_object(name):
+    return jpl.lookup_object(name)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL for every close approach of this object...")
+def load_history(des):
+    return jpl.fetch_close_approaches(date(1900, 1, 1), date(2200, 12, 31), des=des)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner="Asking Sentry about impact risk...")
+def load_sentry_object(des):
+    return jpl.fetch_sentry_object(des)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL Horizons where it will be in the sky...")
+def load_ephemeris(spkid, start, stop, site):
+    return visibility.ephemeris(spkid, start, stop, step="30 m", site=site)
 
 
 def optional(loader, what):
@@ -78,37 +135,505 @@ def one_in(p):
     return f"1 in {round(1 / p):,}"
 
 
+def countdown(delta):
+    s = delta.total_seconds()
+    if s < 0:
+        return "passed"
+    if s < 3600:
+        return f"in {s / 60:.0f} min"
+    if s < 48 * 3600:
+        return f"in {s / 3600:.1f} hours"
+    return f"in {s / 86400:.1f} days"
+
+
+def local_zone():
+    try:
+        return st.context.timezone or None
+    except Exception:
+        return None
+
+
+def shown_times(utc, tdb):
+    """Times in the zone the reader picked, without a zone attached, plus its label."""
+    choice = st.session_state["tz"]
+    # JPL gives times to the minute, so round to the minute after converting
+    if choice == "tdb":
+        return tdb.dt.round("min").dt.tz_localize(None), "TDB"
+    if choice == "local" and local_zone():
+        return utc.dt.round("min").dt.tz_convert(local_zone()).dt.tz_localize(None), local_zone()
+    return utc.dt.round("min").dt.tz_localize(None), "UTC"
+
+
+def csv_with_source(table, fetched_at, note):
+    """CSV for download. Each row says where it came from and when it was retrieved."""
+    out = table.copy()
+    out["source"] = SOURCE
+    out["retrieved_utc"] = f"{fetched_at:%Y-%m-%dT%H:%M:%SZ}"
+    out["note"] = note
+    return out.to_csv(index=False).encode()
+
+
+def ra_hms(deg):
+    if not np.isfinite(deg):
+        return ""
+    h = deg / 15
+    return f"{int(h):02d}h {int(h % 1 * 60):02d}m"
+
+
+# ---- sidebar ----------------------------------------------------------------
 with st.sidebar:
-    st.header("Filters")
-    today = neo.today_utc()
-    picked = st.date_input("Date range", (today, today + timedelta(days=6)))
-    hazardous_only = st.toggle("Only potentially hazardous", value=False)
-    sentry_only = st.toggle("Only on JPL's impact risk list", value=False)
+    st.header("Settings")
+    picked = st.date_input("Date range", key="dates", help=f"Up to {MAX_DAYS} days.")
+    st.selectbox("Show times in", list(TZ), format_func=TZ.get, key="tz")
+    if st.session_state["tz"] == "local" and not local_zone():
+        st.caption("Your browser didn't share a time zone, so times are in UTC.")
+    st.subheader("Filters")
+    st.text_input("Search names", key="q", placeholder="e.g. 2026 WG2 or Apophis")
+    st.toggle("Only potentially hazardous", key="haz")
+    st.toggle("Only on JPL's impact risk list", key="sentry")
+    st.number_input("Closer than (lunar distances)", min_value=0.0, step=1.0, key="maxld",
+                    help="0 shows every pass JPL lists, out to 0.2 AU (about 78 lunar distances).")
+    st.number_input("At least this wide (m)", min_value=0.0, step=10.0, key="minm",
+                    help="Uses the measured size, or the middle of the estimate.")
+    ok_dates = isinstance(picked, tuple) and len(picked) == 2
+    days = (picked[1] - picked[0]).days + 1 if ok_dates else 0
+    short = days <= AUTO_CROSSCHECK_DAYS
+    run_check = st.toggle("Cross-check with NASA NeoWs", value=short, key=f"xc_{short}",
+                          help="Compares JPL's list with NASA's NeoWs feed. Needs a NASA key and "
+                               "one NeoWs call per week, so it is off by default for long ranges.")
 
-    st.markdown(
-        "**Potentially hazardous.** A rule, not a risk estimate. It applies to asteroids that are "
-        "fairly large (absolute magnitude 22 or brighter, roughly 140 m or more) and whose orbit "
-        "comes within about 7.5 million km of Earth's orbit. This app uses JPL's current list."
-    )
-    st.markdown(
-        "**JPL's impact risk list (Sentry).** JPL's Sentry system checks every known near Earth "
-        "asteroid for possible impacts over the next 100 or so years. An object stays on the "
-        "list until new observations rule its impacts out. The **Torino scale** (0 to 10) "
-        "is the public facing rating, where 0 means no meaningful risk. The **Palermo scale** "
-        "compares the risk to the normal background rate. Below -2 means no likely consequences, "
-        "and -2 to 0 means it merits careful monitoring."
-    )
-    st.markdown(
-        "**Uncertainty.** Newly found asteroids have short observation records, so their exact "
-        "distance and timing are less certain. Ranges shown are JPL's 3-sigma values."
+    with st.expander("What the terms mean"):
+        st.markdown(
+            "**Potentially hazardous.** A rule, not a risk estimate. It applies to asteroids that "
+            "are fairly large (absolute magnitude 22 or brighter, roughly 140 m or more) and whose "
+            "orbit comes within about 7.5 million km of Earth's orbit. Comets aren't rated this way.\n\n"
+            "**Impact risk list (Sentry).** JPL's Sentry system checks every known near Earth "
+            "asteroid for possible impacts over the next 100 or so years. An object stays on the "
+            "list until new observations rule its impacts out. The **Torino scale** (0 to 10) is "
+            "the public rating, where 0 means no meaningful risk. The **Palermo scale** compares "
+            "the risk to the normal background rate. Below -2 means no likely consequences, and "
+            "-2 to 0 means it merits careful monitoring.\n\n"
+            "**Orbit quality.** JPL's condition code, from 0 (orbit very well known) to 9 (barely "
+            "known). It comes mostly from how long and how often the object has been observed. "
+            "Poor orbits give wider distance and time ranges.\n\n"
+            "**First seen.** The earliest observation JPL uses. For older objects this can be an "
+            "image found later in archives, so it may come before the official discovery.\n\n"
+            "**Uncertainty.** Ranges shown are JPL's 3-sigma values.\n\n"
+            "**Time.** JPL computes in TDB, which runs 69.2 seconds ahead of UTC. This app "
+            "converts to UTC or your local time unless you pick TDB."
+        )
+    st.caption("The page address keeps your view and filters, so you can copy it to share.")
+
+# keep the address in step with the settings
+st.query_params.from_dict({k: v for k, v in {
+    "v": st.session_state["view"],
+    "from": picked[0].isoformat() if ok_dates else None,
+    "to": picked[1].isoformat() if ok_dates else None,
+    "tz": st.session_state["tz"] if st.session_state["tz"] != "utc" else None,
+    "haz": "1" if st.session_state["haz"] else None,
+    "sentry": "1" if st.session_state["sentry"] else None,
+    "q": st.session_state["q"] or None,
+    "maxld": f"{st.session_state['maxld']:g}" if st.session_state["maxld"] else None,
+    "minm": f"{st.session_state['minm']:g}" if st.session_state["minm"] else None,
+    "obj": st.session_state["obj"] if st.session_state["view"] == "object" and st.session_state["obj"] else None,
+}.items() if v is not None})
+
+st.title("☄️ Near Earth Asteroid Tracker")
+st.caption("Every known asteroid and comet passing within 0.2 AU of Earth (about 78 lunar "
+           "distances), from JPL's close approach database, cross-checked against NASA's NeoWs feed.")
+view = st.radio("View", list(VIEWS), format_func=VIEWS.get, key="view", horizontal=True,
+                label_visibility="collapsed")
+
+
+def footer(fetched_at=None):
+    st.divider()
+    when = f"Data retrieved {fetched_at:%Y-%m-%d %H:%M} UTC. " if fetched_at else ""
+    st.caption(
+        f"{when}Sources are JPL's close approach database, Sentry, Small-Body Database and "
+        "Horizons (ssd-api.jpl.nasa.gov, ssd.jpl.nasa.gov) and NASA NeoWs (api.nasa.gov). "
+        "Distances are measured from the center of Earth or the Moon. One lunar distance is "
+        "384,400 km. Ranges are JPL's 3-sigma values. " + DISCLAIMER
     )
 
-if not isinstance(picked, tuple) or len(picked) != 2:
+
+def open_object(des):
+    st.session_state["view"] = "object"
+    st.session_state["obj"] = des
+
+
+def apply_filters(df, use_distance=True):
+    q = st.session_state["q"].strip().lower()
+    if q:
+        df = df[df["full_name"].str.lower().str.contains(q, regex=False)]
+    if st.session_state["haz"]:
+        df = df[df["hazardous"]]
+    if st.session_state["sentry"]:
+        df = df[df["on_sentry_list"]]
+    if use_distance and st.session_state["maxld"] > 0:
+        df = df[df["miss_ld"] < st.session_state["maxld"]]
+    if st.session_state["minm"] > 0:
+        df = df[df["size_best_m"] >= st.session_state["minm"]]
+    return df
+
+
+def decorate(df):
+    df = df.copy()
+    df["hazard_label"] = np.where(df["kind"] == "Comet", "Comet",
+                                  np.where(df["hazardous"], "Potentially hazardous", "Not hazardous"))
+    df["size_source"] = np.where(df["size_measured"], MEASURED,
+                                 np.where(df["size_best_m"].notna(), ESTIMATED, ""))
+    df["impact_odds"] = df["impact_prob"].map(one_in)
+    df["when"], tz_label = shown_times(df["approach_utc"], df["approach_time"])
+    df["countdown"] = (df["approach_utc"] - pd.Timestamp.now(tz="UTC")).map(countdown)
+    df.attrs["tz_label"] = tz_label
+    return df
+
+
+PASS_COLUMNS = {
+    "name": "Name",
+    "kind": "Type",
+    "countdown": "When",
+    "time_sigma": "Time ± (3σ)",
+    "miss_ld": st.column_config.NumberColumn("Distance (lunar distances)", format="%.3f"),
+    "miss_min_ld": st.column_config.NumberColumn("3σ low (LD)", format="%.3f"),
+    "miss_max_ld": st.column_config.NumberColumn("3σ high (LD)", format="%.3f"),
+    "miss_km": st.column_config.NumberColumn("Distance (km)", format="localized"),
+    "speed_kms": st.column_config.NumberColumn("Speed (km/s)", format="%.1f",
+                                               help="Relative to Earth at closest approach."),
+    "speed_inf_kms": st.column_config.NumberColumn("Speed without Earth's pull (km/s)", format="%.1f",
+                                                   help="v-infinity: the speed it would have if "
+                                                        "Earth's gravity didn't speed it up."),
+    "size_best_m": st.column_config.NumberColumn("Diameter (m)", format="%.0f"),
+    "size_source": "Size source",
+    "diameter_min_m": st.column_config.NumberColumn("Estimate, min (m)", format="%.0f"),
+    "diameter_max_m": st.column_config.NumberColumn("Estimate, max (m)", format="%.0f"),
+    "hazardous": st.column_config.CheckboxColumn("Potentially hazardous"),
+    "sentry_status": "Sentry list",
+    "impact_odds": "Impact odds (Sentry)",
+    "torino_max": st.column_config.NumberColumn("Torino", format="%d"),
+    "palermo_cum": st.column_config.NumberColumn("Palermo", format="%.2f"),
+    "orbit_quality": st.column_config.TextColumn("Orbit quality (0 best, 9 worst)"),
+    "found": "First seen",
+    "data_arc_days": st.column_config.NumberColumn("Observed over (days)", format="localized"),
+    "in_neows": st.column_config.CheckboxColumn("In NASA NeoWs"),
+    "jpl_url": st.column_config.LinkColumn("JPL page", display_text="open"),
+}
+
+
+def pass_table(df, columns, tz_label, key):
+    shown = df[["when"] + columns].copy()
+    if "miss_km" in shown:
+        shown["miss_km"] = shown["miss_km"].round().astype("Int64")
+    config = {c: PASS_COLUMNS[c] for c in columns if c in PASS_COLUMNS}
+    config["when"] = st.column_config.DatetimeColumn(f"Closest approach ({tz_label})", format="YYYY-MM-DD HH:mm")
+    st.dataframe(shown, hide_index=True, width="stretch", column_config=config, key=key)
+
+
+def download(df, fetched_at, file_stem, note):
+    out = df.drop(columns=["when", "countdown", "hazard_label", "jpl_url"], errors="ignore").copy()
+    out["approach_utc"] = out["approach_utc"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = out.rename(columns={"approach_time": "approach_tdb"})
+    out["approach_tdb"] = out["approach_tdb"].dt.strftime("%Y-%m-%dT%H:%M TDB")
+    st.download_button("Download as CSV, with source", csv_with_source(out, fetched_at, note),
+                       file_name=f"{file_stem}.csv", mime="text/csv",
+                       help="Every row includes the source, the retrieval time and JPL's orbit ID, "
+                            "so the numbers can be traced and cited.")
+
+
+def look_up_picker(df, key):
+    names = df.drop_duplicates("des")
+    if names.empty:
+        return
+    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+    pick = c1.selectbox("Look up one of these", names["des"], key=key,
+                        format_func=dict(zip(names["des"], names["name"])).get)
+    c2.button("Open", key=f"{key}_go", on_click=open_object, args=(pick,), width="stretch")
+
+
+def _num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return np.nan
+
+
+# ============================================================================
+# Look up one object
+# ============================================================================
+def object_view():
+    st.text_input("Asteroid or comet", key="obj",
+                  placeholder="Name, number or designation, e.g. Apophis, 433, 2026 WG2 or 169P")
+    name = st.session_state["obj"].strip()
+    if not name:
+        st.info("Type a name above, or open one from the Coming up or All passes views.")
+        return
+    try:
+        entry, matches = load_object(name)
+    except Exception as e:
+        st.error(f"Could not reach JPL's Small-Body Database. {e}")
+        return
+    if entry is None:
+        if matches:
+            st.write(f"\"{name}\" matches more than one object. Pick one.")
+            for label, des in matches[:20]:
+                st.button(label, key=f"m_{des}", on_click=open_object, args=(des,))
+        else:
+            st.warning(f"JPL's Small-Body Database has nothing called \"{name}\".")
+        return
+
+    obj, orbit = entry["object"], entry.get("orbit", {})
+    phys = {p["name"]: p for p in entry.get("phys_par", [])}
+    elements = {e["name"]: e.get("value") for e in orbit.get("elements", [])}
+    kind = "Comet" if str(obj.get("kind", "")).startswith("c") else jpl.object_kind(obj.get("fullname", ""))
+    des = obj["des"]
+
+    st.header(obj.get("fullname", des))
+    tags = [kind, (obj.get("orbit_class") or {}).get("name", "")]
+    if obj.get("neo"):
+        tags.append("Near Earth object")
+    if obj.get("pha"):
+        tags.append("Potentially hazardous")
+    st.caption(" · ".join(t for t in tags if t))
+    disc = entry.get("discovery") or {}
+    if disc.get("discovery"):
+        st.write(disc["discovery"])
+
+    arc = _num(orbit.get("data_arc"))
+    if not np.isfinite(arc):
+        try:   # JPL leaves the arc blank for very short records
+            arc = (date.fromisoformat(orbit["last_obs"]) - date.fromisoformat(orbit["first_obs"])).days
+        except (KeyError, TypeError, ValueError):
+            pass
+    moid = _num(orbit.get("moid"))
+    c = st.columns(5)
+    quality = jpl.orbit_quality_label(orbit.get("condition_code"))
+    c[0].metric("Orbit quality", quality.split(" ")[0] if quality else "unknown",
+                help="JPL's condition code, 0 (very well known) to 9 (barely known).")
+    if quality:
+        c[0].caption(quality.split(" ", 1)[1].strip("()") + ", on a scale of 0 best to 9 worst")
+    arc_text = (f"{arc / 365.25:.1f} years" if arc >= 730 else f"{arc:,.0f} days") if np.isfinite(arc) else "unknown"
+    c[1].metric("Observed over", arc_text,
+                help=f"First seen {orbit.get('first_obs', '?')}, last seen {orbit.get('last_obs', '?')}.")
+    c[2].metric("Observations used", f"{int(orbit['n_obs_used']):,}" if orbit.get("n_obs_used") else "unknown")
+    c[3].metric("Orbit gap (MOID)",
+                f"{moid * jpl.AU_KM / neo.LUNAR_DISTANCE_KM:.2f} LD" if np.isfinite(moid) else "unknown",
+                help="Minimum orbit intersection distance: the closest the two orbits come to each "
+                     "other, in lunar distances. It is not a pass. The two bodies are rarely at that "
+                     "spot at the same time.")
+    h = _num(phys.get("H", {}).get("value"))
+    d_meas = _num(phys.get("diameter", {}).get("value"))
+    if np.isfinite(d_meas):
+        c[4].metric("Size", f"{d_meas * 1000:,.0f} m", help="Measured, from JPL's database.")
+    elif np.isfinite(h) and kind != "Comet":
+        lo, hi = jpl.size_from_h(h, jpl.ALBEDO_BRIGHT), jpl.size_from_h(h, jpl.ALBEDO_DARK)
+        c[4].metric("Size", f"{lo:,.0f} to {hi:,.0f} m", help="Estimated from brightness (H), "
+                    "assuming the surface reflects 5% to 25% of sunlight.")
+    else:
+        c[4].metric("Size", "unknown")
+    st.caption(f"Orbit solution {orbit.get('orbit_id', '?')} from {orbit.get('soln_date', '?')}. "
+               f"[Open in JPL's Small-Body Database]"
+               f"(https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr={des.replace(' ', '%20')})")
+
+    with st.expander("Orbit"):
+        def el(k, fmt):
+            v = _num(elements.get(k))
+            return fmt.format(v) if np.isfinite(v) else ""
+        per = _num(elements.get("per"))
+        st.dataframe(pd.DataFrame([
+            ("Semi-major axis", el("a", "{:.4f} AU")), ("Eccentricity", el("e", "{:.4f}")),
+            ("Inclination", el("i", "{:.2f}°")), ("Closest to the Sun (perihelion)", el("q", "{:.4f} AU")),
+            ("Farthest from the Sun (aphelion)", el("ad", "{:.4f} AU")),
+            ("Orbital period", f"{per / 365.25:.2f} years" if np.isfinite(per) else ""),
+        ], columns=["Element", "Value"]), hide_index=True)
+
+    # impact risk
+    st.subheader("Impact risk")
+    try:
+        summary, impacts = load_sentry_object(des)
+    except Exception as e:
+        summary, impacts = None, None
+        st.warning(f"Could not reach JPL's Sentry system. {e}")
+    else:
+        if summary is None:
+            st.write("Not on JPL's Sentry impact risk list. Sentry has found no possible impact "
+                     "in the next 100 or so years with current observations.")
+        elif "removed" in summary:
+            st.write(f"Taken off JPL's Sentry list on {summary['removed']}, after new observations "
+                     "ruled out the impacts it had been watching.")
+        else:
+            p = _num(summary.get("ip"))
+            st.write(
+                f"On JPL's Sentry list. Combined impact odds over all {summary.get('n_imp', '?')} "
+                f"possible dates are {one_in(p)} ({p:.2e}). Torino scale {summary.get('ts_max', '?')}, "
+                f"Palermo scale {summary.get('ps_cum', '?')}. Last observed {summary.get('last_obs', '?')}. "
+                "More observations usually rule these impacts out.")
+            if impacts is not None and not impacts.empty:
+                top = impacts.sort_values("ip", ascending=False).head(10)
+                top = top.assign(odds=top["ip"].map(one_in))
+                top = top[[c for c in ["date", "odds", "ip", "ps", "ts", "energy"] if c in top]]
+                st.dataframe(top, hide_index=True, column_config={
+                    "date": "Possible impact date (TDB)", "odds": "Odds",
+                    "ip": st.column_config.NumberColumn("Probability", format="%.2e"),
+                    "ps": st.column_config.NumberColumn("Palermo", format="%.2f"),
+                    "ts": "Torino",
+                    "energy": st.column_config.NumberColumn("Energy (megatons TNT)", format="%.2e"),
+                })
+
+    # every close approach
+    st.subheader("Every close approach to Earth, 1900 to 2200")
+    try:
+        hist = load_history(des)
+    except Exception as e:
+        st.warning(f"Could not load this object's close approaches. {e}")
+        return
+    if hist.empty:
+        st.write("JPL lists no passes within 0.2 AU of Earth between 1900 and 2200.")
+        return
+    hist = jpl.build(hist).sort_values("approach_time").reset_index(drop=True)
+    hist["when"], tz_label = shown_times(hist["approach_utc"], hist["approach_time"])
+    now = pd.Timestamp.now(tz="UTC")
+    fig = px.scatter(hist, x="when", y="miss_ld", log_y=True,
+                     error_y=hist["miss_max_ld"] - hist["miss_ld"],
+                     error_y_minus=hist["miss_ld"] - hist["miss_min_ld"],
+                     hover_data={"time_sigma": True, "miss_km": ":,.0f", "speed_kms": ":.1f"},
+                     labels={"when": f"Closest approach ({tz_label})", "miss_ld": "Distance (lunar distances)",
+                             "time_sigma": "Time ± (3σ)", "miss_km": "Distance (km)", "speed_kms": "Speed (km/s)"})
+    fig.add_hline(y=1, line_dash="dot")
+    fig.add_annotation(y=0, yref="y", x=1, xref="paper", text="Moon's distance",
+                       showarrow=False, xanchor="right", yanchor="bottom")
+    fig.add_vline(x=now.tz_localize(None).to_pydatetime(), line_dash="dash", line_color="gray")
+    fig.update_yaxes(dtick=1)   # powers of ten only; plotly's in-between labels read as "5, 2"
+    fig.update_layout(height=380, margin=dict(t=20, b=10))
+    st.plotly_chart(fig, width="stretch")
+    st.caption("Bars are JPL's 3-sigma distance range. Predictions get less certain the further "
+               "they are from today, most of all after a very close pass. The dashed line is now.")
+    pass_table(hist, ["time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km", "speed_kms",
+                      "speed_inf_kms"], tz_label, key="hist_table")
+
+    # can I see it?
+    st.subheader("Can I see it?")
+    future = hist[hist["approach_utc"] >= now - pd.Timedelta(days=3)]
+    default = future.index[0] if not future.empty else hist.index[-1]
+    pick = st.selectbox("Pass", list(hist.index), index=int(default),
+                        format_func=lambda i: f"{hist.at[i, 'when']:%Y-%m-%d} at {hist.at[i, 'miss_ld']:.2f} LD")
+    row = hist.loc[pick]
+    with st.expander("Your location (optional, for height above your horizon)"):
+        st.caption("Used only to ask JPL Horizons for your sky. It is not kept in the page address.")
+        use_site = st.toggle("Use my location", key="use_site")
+        l1, l2 = st.columns(2)
+        lat = l1.number_input("Latitude (°, north is +)", -90.0, 90.0, 0.0, 0.1, key="lat")
+        lon = l2.number_input("Longitude (°, east is +)", -180.0, 180.0, 0.0, 0.1, key="lon")
+    site = (round(lat, 2), round(lon, 2), 0.0) if use_site else None
+    if not site and row["miss_ld"] < 1:
+        st.caption("This pass is close enough that where you stand on Earth changes where it "
+                   "appears in the sky by a lot. Add your location for positions you can use.")
+    ca = row["approach_utc"].floor("30min")
+    try:
+        eph = load_ephemeris(obj.get("spkid") or des, (ca - pd.Timedelta(days=3)).to_pydatetime(),
+                             (ca + pd.Timedelta(days=3)).to_pydatetime(), site)
+    except Exception as e:
+        st.warning(f"Could not get a sky position from JPL Horizons. {e}")
+        return
+    if eph.empty or eph["mag"].isna().all():
+        st.write("JPL Horizons has no brightness prediction for this object.")
+        return
+    best = visibility.summary(eph, with_site=site is not None)
+    eph["when"], tz_label = shown_times(eph["time_utc"], eph["time_utc"] + pd.Timedelta(seconds=69.184))
+    where = "from your location" if site else "from Earth"
+    if best is None:
+        st.write(f"In the 3 days either side of this pass, it is never well placed {where}. It "
+                 "is either too close to the Sun in the sky" + (", below the horizon, or up only "
+                 "in daylight." if site else "."))
+    else:
+        b = best["best"]
+        b_when = eph.loc[eph["time_utc"] == b["time_utc"], "when"].iloc[0]
+        st.write(
+            f"At its brightest while observable {where}, it reaches about magnitude "
+            f"**{b['mag']:.1f}** on {b_when:%Y-%m-%d %H:%M} ({tz_label}). **{best['equipment']}** "
+            f"It will be {b['elongation_deg']:.0f}° from the Sun in the "
+            f"sky, near right ascension {ra_hms(b['ra_deg'])} and declination {b['dec_deg']:+.1f}°, "
+            f"moving {b['rate_arcsec_min']:,.0f} arcseconds per minute"
+            + (f", {b['alt_deg']:.0f}° above your horizon." if site else ".")
+            + f" It is observable for about {best['hours']:.0f} hours in this 6 day window.")
+        if b["rate_arcsec_min"] > 60:
+            st.caption("That is fast. It crosses more than a full Moon's width every half hour, "
+                       "so it needs a wide field and short exposures.")
+    obs = visibility.observable(eph, site is not None)
+    eph["observable"] = eph["time_utc"].isin(obs["time_utc"]).map({True: "Observable", False: "Not observable"})
+    fig = px.scatter(eph, x="when", y="mag", color="observable",
+                     color_discrete_map={"Observable": "#2ca02c", "Not observable": "#c7c7c7"},
+                     labels={"when": tz_label, "mag": "Predicted magnitude (lower is brighter)", "observable": ""})
+    fig.update_yaxes(autorange="reversed")
+    fig.update_layout(height=320, margin=dict(t=20, b=10), legend=dict(orientation="h", y=-0.25))
+    st.plotly_chart(fig, width="stretch")
+    st.caption("Predicted brightness from JPL Horizons. Real asteroids often differ by half a "
+               f"magnitude or more. Observable means at least {visibility.MIN_ELONGATION}° from "
+               "the Sun in the sky" + (f", {visibility.MIN_ALTITUDE}° above your horizon and the "
+               "Sun down." if site else ". Add your location to check your horizon and darkness."))
+
+
+# ============================================================================
+# Passes near the Moon
+# ============================================================================
+def moon_view(start, end):
+    try:
+        cad, fetched_at = load_passes(start, end, body="Moon")
+    except Exception as e:
+        st.error(f"Could not load JPL's list of passes near the Moon. {e}")
+        return
+    hazardous = optional(load_hazardous, "JPL's hazardous asteroid list")
+    df = jpl.build(cad, None, None, hazardous, optional(load_albedo, "measured albedos"),
+                   optional(load_orbit_info, "JPL's orbit quality list"))
+    df = apply_filters(df, use_distance=False)
+    st.caption("Passes within 0.01 AU (about 1.5 million km) of the Moon's center, the range JPL "
+               "keeps for the Moon. The Moon's radius is 1,737 km. Filters for hazard, size and "
+               "name apply here too.")
+    if df.empty:
+        st.info("No passes near the Moon match in this date range.")
+        footer(fetched_at)
+        return
+    df = decorate(df).sort_values("approach_utc")
+    c = st.columns(3)
+    c[0].metric("Passes near the Moon", f"{len(df):,}")
+    closest = df.loc[df["miss_km"].idxmin()]
+    c[1].metric("Closest", f"{closest['miss_km']:,.0f} km")
+    c[1].caption(f"{closest['name']}, from the Moon's center")
+    c[2].metric("Largest", f"{df['size_best_m'].max():,.0f} m" if df["size_best_m"].notna().any() else "unknown")
+    fig = px.scatter(df, x="when", y="miss_km", size=df["size_best_m"].fillna(df["size_best_m"].min()),
+                     size_max=25, color="hazard_label", color_discrete_map=HAZARD_COLORS,
+                     hover_name="name", hover_data={"size_best_m": ":,.0f", "speed_kms": ":.1f"},
+                     labels={"when": f"Closest approach to the Moon ({df.attrs['tz_label']})",
+                             "miss_km": "Distance from the Moon's center (km)", "hazard_label": "",
+                             "size_best_m": "Diameter (m)", "speed_kms": "Speed (km/s)"})
+    fig.update_yaxes(range=[0, jpl.MOON_MAX_DIST_AU * jpl.AU_KM * 1.05])   # 0 to the 0.01 AU JPL keeps
+    fig.update_layout(height=420, margin=dict(t=20, b=10), legend=dict(orientation="h", y=-0.2, title_text=""))
+    st.plotly_chart(fig, width="stretch")
+    pass_table(df, ["name", "kind", "miss_km", "time_sigma", "speed_kms", "size_best_m", "size_source",
+                    "hazardous", "orbit_quality", "found", "jpl_url"], df.attrs["tz_label"], key="moon_table")
+    download(df, fetched_at, f"moon_passes_{start}_{end}",
+             "Distances are from the Moon's center. miss_ld uses 384,400 km only as a scale.")
+    look_up_picker(df, "moon_pick")
+    footer(fetched_at)
+
+
+# ============================================================================
+# Main
+# ============================================================================
+if view == "object":
+    object_view()
+    footer()
+    st.stop()
+
+if not ok_dates:
     st.info("Pick an end date to load data.")
     st.stop()
 start, end = picked
-if (end - start).days >= MAX_DAYS:
-    st.warning(f"Please pick a range shorter than {MAX_DAYS} days.")
+if days > MAX_DAYS:
+    st.warning(f"Please pick a range of {MAX_DAYS} days or less.")
+    st.stop()
+
+if view == "moon":
+    moon_view(start, end)
     st.stop()
 
 try:
@@ -123,31 +648,31 @@ sentry = optional(load_sentry, "JPL's impact risk list")
 removed = optional(load_removed, "JPL's list of objects removed from the risk list") if sentry is not None else None
 hazardous = optional(load_hazardous, "JPL's hazardous asteroid list")
 albedo = optional(load_albedo, "measured albedos")
-df = jpl.build(cad, sentry, removed, hazardous, albedo)
+orbit_info = optional(load_orbit_info, "JPL's orbit quality list")
+df = jpl.build(cad, sentry, removed, hazardous, albedo, orbit_info)
 
-# cross-check with NeoWs; the app works without it (no key, or NeoWs down)
+# cross-check with NeoWs; the app works without it (no key, NeoWs down, or turned off)
 report, cross_warnings, neows_error = None, [], ""
-try:
-    neows = load_neows(start, end)
-    df, report, cross_warnings = crosscheck.compare(df, neows, resolve=lambda n: resolve(tuple(n)))
-except Exception as e:
+if run_check:
+    try:
+        neows = load_neows(start, end)
+        df, report, cross_warnings = crosscheck.compare(df, neows, resolve=lambda n: resolve(tuple(n)))
+    except Exception as e:
+        df["in_neows"] = None
+        neows_error = str(e)
+else:
     df["in_neows"] = None
-    neows_error = str(e)
+    neows_error = "It is turned off in the sidebar."
 for w in cross_warnings:
     st.warning(w)
 
-if hazardous_only:
-    df = df[df["hazardous"]]
-if sentry_only:
-    df = df[df["on_sentry_list"]]
+df = apply_filters(df)
 if df.empty:
     st.info("No asteroids match these filters. Try a wider date range or turn a filter off.")
+    footer(fetched_at)
     st.stop()
-
-df = df.copy()
-df["hazard_label"] = df["hazardous"].map({True: "Potentially hazardous", False: "Not hazardous"})
-df["size_source"] = np.where(df["size_measured"], MEASURED, ESTIMATED)
-df["impact_odds"] = df["impact_prob"].map(one_in)
+df = decorate(df)
+tz_label = df.attrs["tz_label"]
 
 # ---- summary numbers -------------------------------------------------------
 c1, c2, c3, c4, c5, c6 = st.columns(6)
@@ -158,177 +683,177 @@ c4.metric("On impact risk list", f"{int(df['on_sentry_list'].sum()):,}" if sentr
 closest = df.loc[df["miss_ld"].idxmin()]
 c5.metric("Closest pass", f"{closest['miss_ld']:.2f} LD", help="Lunar distances. 1 LD is 384,400 km.")
 c5.caption(f"{closest['name']}, {closest['miss_km']:,.0f} km from Earth's center")
-biggest = df.loc[df["size_best_m"].idxmax()]
-c6.metric("Largest", f"{biggest['size_best_m']:,.0f} m")
-c6.caption(f"{biggest['name']}, {'measured' if biggest['size_measured'] else 'middle of estimate'}")
+if df["size_best_m"].notna().any():
+    biggest = df.loc[df["size_best_m"].idxmax()]
+    c6.metric("Largest", f"{biggest['size_best_m']:,.0f} m")
+    c6.caption(f"{biggest['name']}, {'measured' if biggest['size_measured'] else 'middle of estimate'}")
 
-# ---- chart 1: distance vs size ---------------------------------------------
-st.subheader("Miss distance vs size")
-st.caption(
-    "Most of these asteroids have never been measured. For those, size is estimated from "
-    "brightness, which depends on how reflective the surface is (albedo). The bar runs from a "
-    "dark surface (albedo 0.05, larger) to a bright one (albedo 0.25, smaller). Diamonds are "
-    "asteroids with a measured size from JPL, with the measurement's own error bar where one "
-    "is published. Both axes are log scale."
-)
-est = df["size_source"] == ESTIMATED
-sigma = df["diameter_sigma_m"].astype(float).fillna(0)
-fig = px.scatter(
-    df, x="miss_ld", y="size_best_m",
-    color="hazard_label", color_discrete_map=HAZARD_COLORS,
-    symbol="size_source", symbol_map={ESTIMATED: "circle", MEASURED: "diamond"},
-    error_y=np.where(est, df["diameter_max_m"] - df["size_best_m"], sigma),
-    error_y_minus=np.where(est, df["size_best_m"] - df["diameter_min_m"], sigma),
-    hover_name="name",
-    hover_data={"approach_time": "|%Y-%m-%d %H:%M TDB", "time_sigma": True, "miss_km": ":,.0f",
-                "miss_min_ld": ":.3f", "miss_max_ld": ":.3f", "speed_kms": ":.1f",
-                "diameter_min_m": ":,.0f", "diameter_max_m": ":,.0f",
-                "diameter_measured_m": ":,.0f", "impact_odds": True,
-                "miss_ld": ":.3f", "size_best_m": False, "hazard_label": False, "size_source": True},
-    labels={"miss_ld": "Miss distance (lunar distances)", "size_best_m": "Diameter (m)",
-            "hazard_label": "", "size_source": "Size", "approach_time": "Closest approach",
-            "time_sigma": "Time uncertainty (3σ)", "miss_km": "Miss distance (km)",
-            "miss_min_ld": "Distance, 3σ low (LD)", "miss_max_ld": "Distance, 3σ high (LD)",
-            "speed_kms": "Speed relative to Earth (km/s)",
-            "diameter_min_m": "Estimate, min (m)", "diameter_max_m": "Estimate, max (m)",
-            "diameter_measured_m": "Measured (m)", "impact_odds": "Impact odds (Sentry)"},
-    log_x=True, log_y=True,
-)
-fig.update_traces(marker=dict(size=9))
-# Plotly places line labels wrongly on log axes, so draw the line and label separately.
-# On a log axis, annotation positions are log10 of the value (log10(1) = 0).
-fig.add_vline(x=1, line_dash="dot")
-fig.add_annotation(x=0, xref="x", y=1, yref="paper", text="Moon's distance",
-                   showarrow=False, xanchor="left", yanchor="top", xshift=4)
-fig.update_layout(height=560, legend=dict(orientation="h", yanchor="top", y=-0.18, title_text=""),
-                  margin=dict(t=20, b=10))
-st.plotly_chart(fig, width="stretch")
+close = df[df["miss_ld"] < 1]
+if not close.empty and close["found_days_before"].notna().any():
+    after = int((close["found_days_before"] < 0).sum())
+    week = int(close["found_days_before"].between(0, 7).sum())
+    st.caption(f"Of the {len(close)} passes closer than the Moon here, {after} were first seen after "
+               f"they had already passed and {week} less than a week before. Small asteroids are "
+               "faint until they are very close.")
 
-# ---- how good are the brightness estimates? --------------------------------
-measured = df[df["size_measured"]]
-if not measured.empty:
-    outside = ((measured["diameter_measured_m"] < measured["diameter_min_m"]) |
-               (measured["diameter_measured_m"] > measured["diameter_max_m"]))
-    n_out, n = int(outside.sum()), len(measured)
-    summary = (f"The one measured asteroid here {'falls outside' if n_out else 'is inside'} the estimated range."
-               if n == 1 else f"{n_out} of the {n} measured asteroids here fall outside the estimated range.")
-    with st.expander(f"How good are the brightness estimates? {summary}"):
-        st.write(
-            "The estimate assumes the surface reflects between 5% and 25% of sunlight. Very dark "
-            "asteroids come out bigger than the range, very shiny ones smaller. The albedo column "
-            "shows the measured value where JPL has one."
-        )
-        st.dataframe(
-            measured[["name", "diameter_min_m", "diameter_max_m", "diameter_measured_m",
-                      "diameter_sigma_m", "albedo"]].assign(outside_range=outside.values),
-            hide_index=True, width="stretch",
-            column_config={
-                "name": "Name",
-                "diameter_min_m": st.column_config.NumberColumn("Estimate, min (m)", format="%.0f"),
-                "diameter_max_m": st.column_config.NumberColumn("Estimate, max (m)", format="%.0f"),
-                "diameter_measured_m": st.column_config.NumberColumn("Measured (m)", format="%.0f"),
-                "diameter_sigma_m": st.column_config.NumberColumn("± (m)", format="%.0f"),
-                "albedo": st.column_config.NumberColumn("Albedo", format="%.3f"),
-                "outside_range": st.column_config.CheckboxColumn("Outside estimate"),
-            },
-        )
+# ---- coming up -------------------------------------------------------------
+if view == "next":
+    now = pd.Timestamp.now(tz="UTC")
+    upcoming = df[df["approach_utc"] >= now].sort_values("approach_utc")
+    st.subheader("Coming up next")
+    if upcoming.empty:
+        st.info("Every pass in this date range has already happened. Pick dates from today on "
+                "to see what's coming.")
+    else:
+        st.caption(f"Passes still to come in this date range, soonest first. Times are {tz_label}.")
+        pass_table(upcoming, ["countdown", "name", "kind", "miss_ld", "miss_km", "size_best_m",
+                              "size_source", "speed_kms", "hazardous", "sentry_status",
+                              "orbit_quality", "found", "time_sigma"], tz_label, key="next_table")
+        look_up_picker(upcoming, "next_pick")
 
-# ---- chart 2: timeline -----------------------------------------------------
-st.subheader("When they pass")
-st.caption(
-    "Time of closest approach. Times are in TDB, the time scale JPL uses, which runs about a "
-    "minute ahead of UTC. Dot size shows diameter. Lower means closer. Distances are from Earth's center."
-)
-fig2 = px.scatter(
-    df, x="approach_time", y="miss_ld", size="size_best_m", size_max=30,
-    color="hazard_label", color_discrete_map=HAZARD_COLORS,
-    hover_name="name",
-    hover_data={"approach_time": "|%Y-%m-%d %H:%M TDB", "time_sigma": True, "miss_ld": ":.3f",
-                "size_best_m": ":,.0f", "speed_kms": ":.1f", "hazard_label": False},
-    labels={"approach_time": "Closest approach (TDB)", "miss_ld": "Miss distance (lunar distances)",
-            "time_sigma": "Time uncertainty (3σ)", "size_best_m": "Diameter (m)",
-            "speed_kms": "Speed relative to Earth (km/s)", "hazard_label": ""},
-    log_y=True,
-)
-fig2.add_hline(y=1, line_dash="dot")
-fig2.add_annotation(y=0, yref="y", x=1, xref="paper", text="Moon's distance",
-                    showarrow=False, xanchor="right", yanchor="bottom")
-fig2.update_layout(height=460, legend=dict(orientation="h", yanchor="top", y=-0.2, title_text=""),
-                   margin=dict(t=20, b=10))
-st.plotly_chart(fig2, width="stretch")
-
-# ---- full table ------------------------------------------------------------
-st.subheader("All passes, largest first")
-table = df[["name", "approach_time", "time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km",
-            "speed_kms", "size_best_m", "size_source", "diameter_min_m", "diameter_max_m",
-            "hazardous", "sentry_status", "impact_odds", "torino_max", "palermo_cum",
-            "in_neows", "jpl_url"]].copy()
-table["approach_time"] = table["approach_time"].dt.tz_localize(None)
-table["miss_km"] = table["miss_km"].round().astype(int)
-st.dataframe(
-    table, hide_index=True, width="stretch",
-    column_config={
-        "name": "Name",
-        "approach_time": st.column_config.DatetimeColumn("Closest approach (TDB)", format="YYYY-MM-DD HH:mm"),
-        "time_sigma": "Time ± (3σ)",
-        "miss_ld": st.column_config.NumberColumn("Distance (lunar distances)", format="%.3f"),
-        "miss_min_ld": st.column_config.NumberColumn("3σ low (LD)", format="%.3f"),
-        "miss_max_ld": st.column_config.NumberColumn("3σ high (LD)", format="%.3f"),
-        "miss_km": st.column_config.NumberColumn("Distance (km)", format="localized"),
-        "speed_kms": st.column_config.NumberColumn("Speed (km/s)", format="%.1f"),
-        "size_best_m": st.column_config.NumberColumn("Diameter (m)", format="%.0f"),
-        "size_source": "Size source",
-        "diameter_min_m": st.column_config.NumberColumn("Estimate, min (m)", format="%.0f"),
-        "diameter_max_m": st.column_config.NumberColumn("Estimate, max (m)", format="%.0f"),
-        "hazardous": st.column_config.CheckboxColumn("Potentially hazardous"),
-        "sentry_status": "Sentry list",
-        "impact_odds": "Impact odds (Sentry)",
-        "torino_max": st.column_config.NumberColumn("Torino", format="%d"),
-        "palermo_cum": st.column_config.NumberColumn("Palermo", format="%.2f"),
-        "in_neows": st.column_config.CheckboxColumn("In NASA NeoWs"),
-        "jpl_url": st.column_config.LinkColumn("JPL page", display_text="open"),
-    },
-)
-
-# ---- cross-check -----------------------------------------------------------
-st.subheader("Cross-check with NASA's NeoWs feed")
-if report is None:
-    st.write(
-        "NASA's NeoWs feed could not be loaded, so the cross-check was skipped. Everything above "
-        f"comes from JPL and is unaffected. ({neows_error})"
+# ---- charts ----------------------------------------------------------------
+elif view == "charts":
+    st.subheader("Miss distance vs size")
+    st.caption(
+        "Most of these asteroids have never been measured. For those, size is estimated from "
+        "brightness, which depends on how reflective the surface is (albedo). The bar runs from a "
+        "dark surface (albedo 0.05, larger) to a bright one (albedo 0.25, smaller). Diamonds are "
+        "asteroids with a measured size from JPL, with the measurement's own error bar where one "
+        "is published. Both axes are log scale."
+        + (" Comets are left out, because their brightness comes mostly from gas and dust and "
+           "doesn't give a size." if (df["kind"] == "Comet").any() else "")
     )
-else:
-    lines = [
-        f"NeoWs lists {report['jpl_in_neows']:,} of the {report['jpl_passes']:,} passes JPL has in "
-        "this window, before filters.",
-    ]
-    if report["under_1ld"]:
-        lines.append(
-            f"Of the {report['under_1ld']} passes closer than the Moon, NeoWs has "
-            f"{report['under_1ld_in_neows']}. Most close passes are small asteroids found days "
-            "before or after they pass, and NeoWs adds new discoveries later than JPL.")
-    if report["time_off_30min"]:
-        lines.append(
-            f"Where both list a pass, NeoWs's time is more than 30 minutes off for "
-            f"{report['time_off_30min']} of them (worst {report['time_off_max_min'] / 60:.1f} hours), "
-            "most likely because it is using an older orbit.")
-    if report["duplicates_removed"]:
-        lines.append(f"NeoWs listed {report['duplicates_removed']} pass(es) twice, under an "
-                     "asteroid's old name and its newer number.")
-    if report["matched_after_rename"]:
-        lines.append(f"{report['matched_after_rename']} NeoWs pass(es) use a designation JPL has "
-                     "since merged into another, and were matched by asking JPL for the current name.")
-    if report["hazard_differs"]:
-        lines.append(f"NeoWs and JPL disagree on the hazardous flag for {report['hazard_differs']} "
-                     "asteroid(s). This app uses JPL's current list.")
-    if report["neows_not_in_jpl"] == 0:
-        lines.append("Every NeoWs pass inside 0.2 AU was found in JPL's list.")
-    st.write(" ".join(lines))
+    sized = df[df["size_best_m"].notna()]
+    est = sized["size_source"] == ESTIMATED
+    sigma = sized["diameter_sigma_m"].astype(float).fillna(0)
+    fig = px.scatter(
+        sized, x="miss_ld", y="size_best_m",
+        color="hazard_label", color_discrete_map=HAZARD_COLORS,
+        symbol="size_source", symbol_map={ESTIMATED: "circle", MEASURED: "diamond"},
+        error_y=np.where(est, sized["diameter_max_m"] - sized["size_best_m"], sigma),
+        error_y_minus=np.where(est, sized["size_best_m"] - sized["diameter_min_m"], sigma),
+        hover_name="name",
+        hover_data={"when": "|%Y-%m-%d %H:%M", "time_sigma": True, "miss_km": ":,.0f",
+                    "miss_min_ld": ":.3f", "miss_max_ld": ":.3f", "speed_kms": ":.1f",
+                    "diameter_min_m": ":,.0f", "diameter_max_m": ":,.0f",
+                    "diameter_measured_m": ":,.0f", "impact_odds": True, "orbit_quality": True,
+                    "miss_ld": ":.3f", "size_best_m": False, "hazard_label": False, "size_source": True},
+        labels={"miss_ld": "Miss distance (lunar distances)", "size_best_m": "Diameter (m)",
+                "hazard_label": "", "size_source": "Size", "when": f"Closest approach ({tz_label})",
+                "time_sigma": "Time uncertainty (3σ)", "miss_km": "Miss distance (km)",
+                "miss_min_ld": "Distance, 3σ low (LD)", "miss_max_ld": "Distance, 3σ high (LD)",
+                "speed_kms": "Speed relative to Earth (km/s)", "orbit_quality": "Orbit quality",
+                "diameter_min_m": "Estimate, min (m)", "diameter_max_m": "Estimate, max (m)",
+                "diameter_measured_m": "Measured (m)", "impact_odds": "Impact odds (Sentry)"},
+        log_x=True, log_y=True,
+    )
+    fig.update_traces(marker=dict(size=9))
+    fig.update_xaxes(dtick=1)
+    fig.update_yaxes(dtick=1)
+    # Plotly places line labels wrongly on log axes, so draw the line and label separately.
+    # On a log axis, annotation positions are log10 of the value (log10(1) = 0).
+    fig.add_vline(x=1, line_dash="dot")
+    fig.add_annotation(x=0, xref="x", y=1, yref="paper", text="Moon's distance",
+                       showarrow=False, xanchor="left", yanchor="top", xshift=4)
+    fig.update_layout(height=560, legend=dict(orientation="h", yanchor="top", y=-0.18, title_text=""),
+                      margin=dict(t=20, b=10))
+    st.plotly_chart(fig, width="stretch")
 
-st.caption(
-    f"JPL close approach data retrieved {fetched_at:%Y-%m-%d %H:%M} UTC. Sources are JPL's close "
-    "approach database, Sentry and Small-Body Database (ssd-api.jpl.nasa.gov) and NASA NeoWs "
-    "(api.nasa.gov). Impact odds are JPL's cumulative probability over all possible impact dates. "
-    "Distances are measured from Earth's center. One lunar distance is 384,400 km. Distance and "
-    "time ranges are JPL's 3-sigma values."
-)
+    measured = df[df["size_measured"]]
+    if not measured.empty:
+        outside = ((measured["diameter_measured_m"] < measured["diameter_min_m"]) |
+                   (measured["diameter_measured_m"] > measured["diameter_max_m"]))
+        n_out, n = int(outside.sum()), len(measured)
+        summary = (f"The one measured asteroid here {'falls outside' if n_out else 'is inside'} the estimated range."
+                   if n == 1 else f"{n_out} of the {n} measured asteroids here fall outside the estimated range.")
+        with st.expander(f"How good are the brightness estimates? {summary}"):
+            st.write(
+                "The estimate assumes the surface reflects between 5% and 25% of sunlight. Very dark "
+                "asteroids come out bigger than the range, very shiny ones smaller. The albedo column "
+                "shows the measured value where JPL has one."
+            )
+            st.dataframe(
+                measured[["name", "diameter_min_m", "diameter_max_m", "diameter_measured_m",
+                          "diameter_sigma_m", "albedo"]].assign(outside_range=outside.values),
+                hide_index=True, width="stretch",
+                column_config={
+                    "name": "Name",
+                    "diameter_min_m": st.column_config.NumberColumn("Estimate, min (m)", format="%.0f"),
+                    "diameter_max_m": st.column_config.NumberColumn("Estimate, max (m)", format="%.0f"),
+                    "diameter_measured_m": st.column_config.NumberColumn("Measured (m)", format="%.0f"),
+                    "diameter_sigma_m": st.column_config.NumberColumn("± (m)", format="%.0f"),
+                    "albedo": st.column_config.NumberColumn("Albedo", format="%.3f"),
+                    "outside_range": st.column_config.CheckboxColumn("Outside estimate"),
+                },
+            )
+
+    st.subheader("When they pass")
+    st.caption(f"Time of closest approach, in {tz_label}. Dot size shows diameter. Lower means "
+               "closer. Distances are from Earth's center.")
+    fig2 = px.scatter(
+        df, x="when", y="miss_ld", size=df["size_best_m"].fillna(df["size_best_m"].min()), size_max=30,
+        color="hazard_label", color_discrete_map=HAZARD_COLORS,
+        hover_name="name",
+        hover_data={"when": "|%Y-%m-%d %H:%M", "time_sigma": True, "miss_ld": ":.3f",
+                    "size_best_m": ":,.0f", "speed_kms": ":.1f", "hazard_label": False},
+        labels={"when": f"Closest approach ({tz_label})", "miss_ld": "Miss distance (lunar distances)",
+                "time_sigma": "Time uncertainty (3σ)", "size_best_m": "Diameter (m)",
+                "speed_kms": "Speed relative to Earth (km/s)", "hazard_label": ""},
+        log_y=True,
+    )
+    fig2.update_yaxes(dtick=1)
+    fig2.add_hline(y=1, line_dash="dot")
+    fig2.add_annotation(y=0, yref="y", x=1, xref="paper", text="Moon's distance",
+                        showarrow=False, xanchor="right", yanchor="bottom")
+    fig2.update_layout(height=460, legend=dict(orientation="h", yanchor="top", y=-0.2, title_text=""),
+                       margin=dict(t=20, b=10))
+    st.plotly_chart(fig2, width="stretch")
+
+# ---- full table --------------------------------------------------------------
+elif view == "table":
+    st.subheader("All passes, largest first")
+    st.caption("Click a column header to sort by it.")
+    pass_table(df, ["name", "kind", "time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km",
+                    "speed_kms", "speed_inf_kms", "size_best_m", "size_source", "diameter_min_m",
+                    "diameter_max_m", "hazardous", "sentry_status", "impact_odds", "torino_max",
+                    "palermo_cum", "orbit_quality", "found", "data_arc_days", "in_neows", "jpl_url"],
+               tz_label, key="all_table")
+    download(df, fetched_at, f"close_approaches_{start}_{end}",
+             "Distances from Earth's center. 3-sigma ranges from JPL. Estimated sizes assume albedo 0.05 to 0.25.")
+    look_up_picker(df, "all_pick")
+
+# ---- cross-check -------------------------------------------------------------
+elif view == "check":
+    st.subheader("Cross-check with NASA's NeoWs feed")
+    if report is None:
+        st.write("The cross-check was skipped, so nothing is compared here. Everything in the "
+                 f"other views comes from JPL and is unaffected. ({neows_error})")
+    else:
+        lines = [
+            f"NeoWs lists {report['jpl_in_neows']:,} of the {report['jpl_passes']:,} passes JPL has in "
+            "this window, before filters.",
+        ]
+        if report["under_1ld"]:
+            lines.append(
+                f"Of the {report['under_1ld']} passes closer than the Moon, NeoWs has "
+                f"{report['under_1ld_in_neows']}. Most close passes are small asteroids found days "
+                "before or after they pass, and NeoWs adds new discoveries later than JPL.")
+        if report["time_off_30min"]:
+            lines.append(
+                f"Where both list a pass, NeoWs's time is more than 30 minutes off for "
+                f"{report['time_off_30min']} of them (worst {report['time_off_max_min'] / 60:.1f} hours), "
+                "most likely because it is using an older orbit.")
+        if report["duplicates_removed"]:
+            lines.append(f"NeoWs listed {report['duplicates_removed']} pass(es) twice, under an "
+                         "asteroid's old name and its newer number.")
+        if report["matched_after_rename"]:
+            lines.append(f"{report['matched_after_rename']} NeoWs pass(es) use a designation JPL has "
+                         "since merged into another, and were matched by asking JPL for the current name.")
+        if report["hazard_differs"]:
+            lines.append(f"NeoWs and JPL disagree on the hazardous flag for {report['hazard_differs']} "
+                         "asteroid(s). This app uses JPL's current list.")
+        if report["neows_not_in_jpl"] == 0:
+            lines.append("Every NeoWs pass inside 0.2 AU was found in JPL's list.")
+        st.write(" ".join(lines))
+
+footer(fetched_at)
