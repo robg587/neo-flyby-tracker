@@ -37,7 +37,7 @@ def designation_key(name):
 
 
 def _get_json(url, params, session, label):
-    """One cached GET per source per UTC day. JPL asks for no parallel requests, so we keep it to one."""
+    """One cached GET per source per UTC day, so we go easy on JPL's servers."""
     CACHE_DIR.mkdir(exist_ok=True)
     cache_file = CACHE_DIR / f"jpl_{label}_{today_utc()}.json"
     if cache_file.exists():

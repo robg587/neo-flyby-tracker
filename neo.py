@@ -26,7 +26,7 @@ COLUMNS = [
 
 
 def today_utc():
-    """NASA's approach dates are UTC based. Use UTC so 'past' means the same thing everywhere."""
+    """Today's date in UTC, so 'past' means the same thing on any server, wherever it runs."""
     return datetime.now(timezone.utc).date()
 
 
@@ -90,7 +90,7 @@ def flatten(payload):
                 "spkid": str(o.get("neo_reference_id") or o.get("id")),
                 "name": clean_name(o["name"]),
                 "date": day,
-                # exact moment of closest approach, in UTC
+                # exact moment of closest approach, in TDB (JPL's time scale, about a minute ahead of UTC)
                 "approach_time": (datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc).isoformat()
                                   if epoch_ms is not None else None),
                 "h_mag": o.get("absolute_magnitude_h"),

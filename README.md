@@ -14,7 +14,17 @@ cp .env.example .env            # then paste your key from api.nasa.gov
 streamlit run app.py
 ```
 
-Only NeoWs needs a key. The JPL APIs are open.
+Only NeoWs needs a key. The JPL APIs are open. Needs Python 3.11 or newer.
+
+## Deploy on Streamlit Community Cloud
+
+Create the app from this repo with `app.py` as the main file and Python 3.11 or newer. In Advanced settings, add the key under Secrets in TOML format, with quotes:
+
+```toml
+NASA_API_KEY = "your-key-here"
+```
+
+Streamlit passes top level secrets to the app as environment variables, so the code reads it the same way as the `.env` file. If you test secrets locally in `.streamlit/secrets.toml`, that file is in `.gitignore` so it can't be committed.
 
 Run the tests with `pip install -r requirements-dev.txt` and then `pytest`.
 
@@ -36,6 +46,12 @@ Run the tests with `pip install -r requirements-dev.txt` and then `pytest`.
 **Failures.** If JPL is down, the dashboard still works on NeoWs data and says what's missing. Failed calls are never cached, so the next page load tries again. Error messages are scrubbed so the API key never shows on screen.
 
 **Checks.** Every NeoWs call compares the parsed row count to NASA's `element_count` and stops if they differ.
+
+**Times.** Approach times come from NeoWs in TDB, the time scale JPL uses, which runs about a minute ahead of UTC. The dashboard labels them TDB.
+
+## How the data was checked
+
+The NeoWs numbers were compared against JPL's separate close approach database (`cad.api`) for December 19 to 25, 2026. For the 34 asteroids JPL lists (it skips passes farther than about 0.2 AU), distances agreed within 0.22% and speeds within 0.07%. Times matched to the minute for all but one. For 2016 AG9, NeoWs gives 05:27 and JPL's latest orbit gives 04:22, which suggests NeoWs can lag behind JPL's newest orbit solutions. Every Sentry match and every measured size for November and December was also checked one by one against JPL's per object records, with no mismatches. The size estimates match the standard formula with albedo 0.05 and 0.25 exactly.
 
 ## A finding
 

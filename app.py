@@ -54,7 +54,7 @@ with st.sidebar:
 
     st.markdown(
         "**Potentially hazardous.** A rule, not a risk estimate. NASA uses it for asteroids "
-        "that are fairly large (brighter than magnitude 22, roughly 140 m or more) and whose "
+        "that are fairly large (absolute magnitude 22 or brighter, roughly 140 m or more) and whose "
         "orbit comes within about 7.5 million km of Earth's orbit."
     )
     st.markdown(
@@ -62,7 +62,8 @@ with st.sidebar:
         "asteroid for possible impacts over the next 100 or so years. An object stays on the "
         "list until new observations rule its impacts out. The **Torino scale** (0 to 10) "
         "is the public facing rating, where 0 means no meaningful risk. The **Palermo scale** "
-        "compares the risk to the normal background rate. Below -2 means no unusual concern."
+        "compares the risk to the normal background rate. Below -2 means no likely consequences, "
+        "and -2 to 0 means it merits careful monitoring."
     )
 
 if not isinstance(picked, tuple) or len(picked) != 2:
@@ -139,8 +140,14 @@ fig = px.scatter(
     log_x=True, log_y=True,
 )
 fig.update_traces(marker=dict(size=9))
-fig.add_vline(x=1, line_dash="dot", annotation_text="Moon's distance")
-fig.update_layout(height=520, legend=dict(orientation="h", y=1.1, title_text=""))
+# Plotly places line labels wrongly on log axes, so draw the line and label separately.
+# On a log axis, annotation positions are given as log10 of the value (log10(1) = 0).
+fig.add_vline(x=1, line_dash="dot")
+fig.add_annotation(x=0, xref="x", y=1, yref="paper", text="Moon's distance",
+                   showarrow=False, xanchor="left", yanchor="top", xshift=4)
+# legend under the chart so it never covers data on a narrow phone screen
+fig.update_layout(height=560, legend=dict(orientation="h", yanchor="top", y=-0.18, title_text=""),
+                  margin=dict(t=20, b=10))
 st.plotly_chart(fig, width="stretch")
 
 # ---- how good are the brightness estimates? --------------------------------
@@ -172,19 +179,25 @@ if not measured.empty:
 
 # ---- chart 2: timeline -----------------------------------------------------
 st.subheader("When they pass")
-st.caption("Exact time of closest approach (UTC). Dot size shows diameter. Lower means closer.")
+st.caption(
+    "Exact time of closest approach. Times are in TDB, the time scale JPL uses, which runs "
+    "about a minute ahead of UTC. Dot size shows diameter. Lower means closer."
+)
 fig2 = px.scatter(
     df, x="approach_time", y="lunar_distances", size="size_best_m", size_max=30,
     color="hazard_label", color_discrete_map=HAZARD_COLORS,
     hover_name="name",
-    hover_data={"approach_time": "|%Y-%m-%d %H:%M UTC", "lunar_distances": ":.2f",
+    hover_data={"approach_time": "|%Y-%m-%d %H:%M TDB", "lunar_distances": ":.2f",
                 "size_best_m": ":,.0f", "speed_kms": ":.1f", "hazard_label": False},
-    labels={"approach_time": "Closest approach (UTC)", "lunar_distances": "Miss distance (lunar distances)",
+    labels={"approach_time": "Closest approach (TDB)", "lunar_distances": "Miss distance (lunar distances)",
             "size_best_m": "Diameter (m)", "speed_kms": "Speed (km/s)", "hazard_label": ""},
     log_y=True,
 )
-fig2.add_hline(y=1, line_dash="dot", annotation_text="Moon's distance")
-fig2.update_layout(height=420, legend=dict(orientation="h", y=1.12, title_text=""))
+fig2.add_hline(y=1, line_dash="dot")
+fig2.add_annotation(y=0, yref="y", x=1, xref="paper", text="Moon's distance",
+                    showarrow=False, xanchor="right", yanchor="bottom")
+fig2.update_layout(height=460, legend=dict(orientation="h", yanchor="top", y=-0.2, title_text=""),
+                   margin=dict(t=20, b=10))
 st.plotly_chart(fig2, width="stretch")
 
 # ---- full table ------------------------------------------------------------
@@ -198,7 +211,7 @@ st.dataframe(
     table, hide_index=True, width="stretch",
     column_config={
         "name": "Name",
-        "approach_time": st.column_config.DatetimeColumn("Closest approach (UTC)", format="YYYY-MM-DD HH:mm"),
+        "approach_time": st.column_config.DatetimeColumn("Closest approach (TDB)", format="YYYY-MM-DD HH:mm"),
         "size_best_m": st.column_config.NumberColumn("Diameter (m)", format="%.0f"),
         "size_source": "Size source",
         "diameter_min_m": st.column_config.NumberColumn("Estimate, min (m)", format="%.0f"),
