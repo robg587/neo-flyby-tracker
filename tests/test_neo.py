@@ -151,3 +151,25 @@ def test_missing_key_message_mentions_streamlit_secrets(monkeypatch):
     monkeypatch.setattr(st, "secrets", Secrets())
     with pytest.raises(RuntimeError, match="Secrets"):
         neo.get_key()
+
+
+def test_prune_cache_deletes_old_and_excess_files(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(neo, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(neo, "CACHE_MAX_FILES", 3)
+    monkeypatch.setattr(neo, "_last_prune", 0.0)
+    now = 1_000_000_000.0
+    for i in range(5):
+        f = tmp_path / f"f{i}.json"
+        f.write_text("x")
+        os.utime(f, (now - i * 3600, now - i * 3600))     # f0 newest, f4 oldest
+    old = tmp_path / "old.json"
+    old.write_text("x")
+    os.utime(old, (now - 3 * 86400, now - 3 * 86400))
+    neo.prune_cache(now)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["f0.json", "f1.json", "f2.json"]
+    # runs at most once an hour
+    (tmp_path / "f9.json").write_text("x")
+    os.utime(tmp_path / "f9.json", (now - 9 * 86400, now - 9 * 86400))
+    neo.prune_cache(now + 60)
+    assert (tmp_path / "f9.json").exists()

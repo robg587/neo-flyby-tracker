@@ -15,6 +15,7 @@ REAL = {name: getattr(jpl, name) for name in
          "fetch_albedo", "fetch_orbit_info", "lookup_object", "fetch_sentry_object", "current_designations")}
 REAL_EPHEMERIS = visibility.ephemeris
 REAL_VECTORS = flyby.fetch_vectors
+NEOWS_CALLS = []
 
 
 def fake_neows(start, end):
@@ -54,7 +55,8 @@ def run(monkeypatch, tmp_path, down=(), clear=True, params=None, **toggles):
             raise RuntimeError("NASA_API_KEY not found.")
         monkeypatch.setattr(neo, "fetch_range", broken)
     else:
-        monkeypatch.setattr(neo, "fetch_range", fake_neows)
+        monkeypatch.setattr(neo, "fetch_range",
+                            lambda s, e: (NEOWS_CALLS.append((s, e)), fake_neows(s, e))[1])
     at = AppTest.from_file("../app.py", default_timeout=30)
     for k, v in (params or {}).items():
         at.query_params[k] = v
@@ -70,6 +72,10 @@ def metrics(at):
     return {m.label: m.value for m in at.metric}
 
 
+def captions(at):
+    return " ".join(c.value for c in at.caption)
+
+
 def text(at):
     return " ".join(m.value for m in at.markdown)
 
@@ -80,9 +86,9 @@ def test_app_renders(monkeypatch, tmp_path):
     m = metrics(at)
     assert m["Passes"] == "3"
     assert m["Closer than the Moon"] == "1"
-    assert m["Potentially hazardous"] == "1"
-    assert m["On impact risk list"] == "1"
     assert m["Largest"] == "432 m"
+    assert "1 is on JPL's potentially hazardous list" in captions(at)
+    assert "1 is on JPL's impact risk list" in captions(at)
     at = run(monkeypatch, tmp_path, params={"v": "check"})
     assert "NeoWs lists 1 of the 3 passes" in text(at)
 
@@ -94,12 +100,13 @@ def test_no_fallback_when_jpl_close_approaches_are_down(monkeypatch, tmp_path):
     assert not at.metric
 
 
-@pytest.mark.parametrize("source,label", [("sentry", "On impact risk list"), ("pha", "Potentially hazardous")])
+@pytest.mark.parametrize("source,label", [("sentry", "impact risk count is unknown"),
+                                          ("pha", "potentially hazardous count is unknown")])
 def test_optional_jpl_source_down_shows_unknown(monkeypatch, tmp_path, source, label):
     at = run(monkeypatch, tmp_path, down=(source,))
     assert not at.exception
     assert len(at.warning) == 1
-    assert metrics(at)[label] == "unknown"
+    assert label in captions(at)
     assert metrics(at)["Passes"] == "3"
 
 
@@ -107,14 +114,14 @@ def test_works_without_neows(monkeypatch, tmp_path):
     at = run(monkeypatch, tmp_path, down=("neows",), params={"v": "check"})
     assert not at.exception and not at.error
     assert metrics(at)["Passes"] == "3"
-    assert "cross-check was skipped" in text(at)
+    assert "cross-check could not run" in text(at)
 
 
 def test_outage_is_not_cached(monkeypatch, tmp_path):
     run(monkeypatch, tmp_path, down=("sentry",))
     at = run(monkeypatch, tmp_path, clear=False)
     assert not at.warning
-    assert metrics(at)["On impact risk list"] == "1"
+    assert "1 is on JPL's impact risk list" in captions(at)
 
 
 def test_filters(monkeypatch, tmp_path):
@@ -136,6 +143,10 @@ def test_coming_up_shows_only_future_passes(monkeypatch, tmp_path):
     df = at.dataframe[0].value
     assert len(df) >= 1 and (df["countdown"] != "passed").all()
     assert df["countdown"].str.startswith("in ").all()
+    # the phone friendly list says each pass in words, with the Moon capitalized
+    words = text(at)
+    assert "times the Moon's distance (" in words and "million km)" in words
+    assert "the size of" in words
 
 
 def test_filters_come_from_the_page_address(monkeypatch, tmp_path):
@@ -168,9 +179,17 @@ def test_download_has_source(monkeypatch, tmp_path):
     assert any("Download" in b.label for b in at.get("download_button"))
 
 
-def test_long_range_turns_crosscheck_off(monkeypatch, tmp_path):
-    at = run(monkeypatch, tmp_path, params={"v": "check", "from": "2026-01-01", "to": "2026-12-31"})
-    assert "turned off" in text(at)
+def test_crosscheck_runs_on_a_fixed_daily_window(monkeypatch, tmp_path):
+    NEOWS_CALLS.clear()
+    run(monkeypatch, tmp_path, params={"v": "check", "from": "2026-01-01", "to": "2026-12-31"})
+    assert len(NEOWS_CALLS) == 1
+    s, e = NEOWS_CALLS[0]
+    assert (e - s).days == 55 and s < neo.today_utc() < e     # eight weeks around today, not the range
+    # other visitors, other ranges, other views on the same day: no new NeoWs calls
+    run(monkeypatch, tmp_path, clear=False, params={"v": "table", "from": "2026-03-01", "to": "2026-03-07"})
+    at = run(monkeypatch, tmp_path, clear=False, params={"v": "check"})
+    assert len(NEOWS_CALLS) == 1
+    assert "doesn't follow the date range" in " ".join(c.value for c in at.caption)
 
 
 def test_range_limit(monkeypatch, tmp_path):

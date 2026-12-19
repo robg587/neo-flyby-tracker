@@ -54,12 +54,42 @@ def make_session():
     return s
 
 
+CACHE_KEEP_S = 2 * 86400        # cache files older than this are deleted
+CACHE_MAX_FILES = 3000
+_last_prune = 0.0
+
+
+def prune_cache(now=None):
+    """Delete cache files older than two days, and the oldest beyond 3,000 files. Runs at
+    most once an hour, so a busy app doesn't scan the folder on every write."""
+    global _last_prune
+    now = now or time.time()
+    if now - _last_prune < 3600 or not CACHE_DIR.exists():
+        return
+    _last_prune = now
+    files = []
+    for f in CACHE_DIR.iterdir():
+        try:
+            if f.is_file():
+                files.append((f.stat().st_mtime, f))
+        except OSError:
+            continue
+    files.sort()
+    for i, (mtime, f) in enumerate(files):
+        if now - mtime > CACHE_KEEP_S or len(files) - i > CACHE_MAX_FILES:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
 def atomic_write(path, text):
     """Write the whole file or nothing. Several visitors can load the app at once, and a
     half written cache file would be read as bad data."""
     tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}")
     tmp.write_text(text)
     os.replace(tmp, path)
+    prune_cache()
 
 
 def _streamlit_secret():
