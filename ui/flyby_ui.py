@@ -1,19 +1,15 @@
 """The flyby: the path past Earth drawn flat in its own plane, and the animation."""
-import logging
-from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
 import flyby
 import jpl
-import neo
 
 import share_card
-from ui.core import APP_URL, LD_KM, km_text, moon_times, shown_times
+from ui.core import APP_URL, LD_KM, km_text, local_zone, moon_times, shown_times
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL Horizons for the path past Earth...", max_entries=300)

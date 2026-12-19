@@ -1,10 +1,12 @@
-# Near Earth Asteroid Tracker
+# NEO Flyby Tracker
 
-A Streamlit dashboard of every known asteroid and comet passing within 0.2 AU of Earth (about 78 lunar distances) in a date range you pick. The pass list comes from JPL's close approach database, with JPL's impact risk list (Sentry), hazardous asteroid list and measured sizes joined on. NASA's NeoWs feed is used as a cross-check, and the dashboard shows where the two disagree.
+A Streamlit app of every known asteroid and comet passing within 0.2 AU of Earth (about 78 lunar distances) in a date range you pick. The pass list comes from JPL's close approach database, with JPL's impact risk list (Sentry), hazardous asteroid list and measured sizes joined on. NASA's NeoWs feed is used as a cross-check, and the dashboard shows where the two disagree.
 
 **Live app: [neo-flyby-tracker.streamlit.app](https://neo-flyby-tracker.streamlit.app)**
 
-![The app: the coming passes, the charts, then Apophis in 2029 played out past Earth](docs/demo.gif)
+Built by [robg587](https://github.com/robg587). There's a short [case study](docs/case-study.md) on how it was made.
+
+![The app: the next pass played out on the home page, the Found late view, then Apophis in 2029 going past Earth](docs/demo.gif)
 
 ## Run it
 
@@ -42,14 +44,19 @@ JPL is complete inside 0.2 AU: every NeoWs pass inside 0.2 AU in 2026 was found 
 
 ## What it shows
 
-The views are picked at the top of the page. The page address keeps the view, dates, time zone and filters, so any view can be shared as a link. Dates can span up to a year.
+The views are picked at the top of the page. The page address keeps the view, dates, time zone and filters, so any view can be shared as a link. Dates can span up to a year. Times show in your local time by default.
 
-- **Coming up.** Passes still to come, soonest first, with a countdown.
-- **Charts.** Miss distance vs size, and a timeline.
+- **Coming up.** The home page. It names the next pass, says plainly whether anything is a risk, and plays out the closest pass still to come. Below that, a list of the next passes with countdowns.
+- **Charts.** Miss distance vs size, and a timeline, each with a short text summary.
 - **All passes.** Every column, sortable, with a CSV download. Each row in the download carries its source, the retrieval time and JPL's orbit ID, so the numbers can be traced and cited.
 - **Moon.** Passes within 0.01 AU of the Moon, the range JPL keeps for it.
-- **Look up.** Any asteroid or comet by name, number or designation. It shows the discovery, orbit quality, how long it has been observed, its orbit, its Sentry impact risk with each possible impact date, and every close approach to Earth from 1900 to 2200. For any pass, a flyby chart draws the path past Earth to scale, from JPL Horizons position data, seen from straight above the plane the object moved in so distances stay true. Passes inside the Moon's distance get a close up with Earth and the geostationary satellite ring drawn to scale. Below the map the pass plays out as an animation with a clock, a play button and a slider. For passes farther out it also shows the Moon where it really was at each moment, laid onto the same plane, with a note on how far off that plane it sat. It also answers "can I see it?" for any pass, using JPL Horizons. That gives the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves. With a location entered (never saved in the link), it also checks height above your horizon and whether the Sun is down.
-- **Data check.** Compares JPL's list with NASA's NeoWs feed for coverage, time disagreements, duplicates and renamed objects. It runs once a day on a fixed eight week window around today and is shared by every visitor, so the app makes one NeoWs call a day however many people use it.
+- **Found late.** For the past year, how many of the passes closer than the Moon were first seen after they passed, the same day, or earlier.
+- **Famous passes.** Apophis in 2029, 2024 YR4, the record close 2020 VT4 and others, each a click from its flyby.
+- **Visible.** The brightest asteroids passing in the next 30 days, from JPL Horizons, with how bright they get and what it takes to see them.
+- **Look up.** Any asteroid or comet by name, number or designation. It shows the discovery, orbit quality, how long it has been observed, its orbit in 3D next to Earth's, its Sentry impact risk with each possible impact date, and every close approach to Earth from 1900 to 2200. For any pass, a flyby chart draws the path past Earth to scale, from JPL Horizons position data, seen from straight above the plane the object moved in so distances stay true. JPL's 3-sigma range for the closest distance is drawn as a shaded bar. Passes inside the Moon's distance get a close up with Earth and the geostationary satellite ring drawn to scale. Below the map the pass plays out as an animation with a clock, a play button and a slider. For passes farther out it also shows the Moon where it really was at each moment. It also answers "can I see it?" for any pass, using JPL Horizons. That gives the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves, with a downloadable table of sky positions. A location can be remembered on your own device, never on the server or in the link. Each pass can be saved as a 1200 by 630 share image.
+- **About.** Where the data comes from, privacy, and the daily check against NASA's NeoWs feed. That check compares JPL's list with NeoWs for coverage, time disagreements, duplicates and renamed objects. It runs once a day on a fixed eight week window and is shared by every visitor, so the app makes one NeoWs call a day however many people use it.
+
+Charts use colors that stay distinct for color-blind readers, work in light and dark mode, and nothing plays until you press Play.
 
 Across the views, each pass has
 
@@ -89,27 +96,52 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 
 ## Files
 
+- `app.py` is the entry point. It reads the page address, draws the sidebar and picks the view
+- `ui/` holds the views, one file each, plus `core.py` with the shared loaders and helpers
 - `jpl.py` fetches the JPL data and builds one row per pass
 - `neo.py` fetches the NeoWs feed and holds the name helpers
 - `crosscheck.py` matches NeoWs to JPL and reports the differences
 - `visibility.py` asks JPL Horizons where an object will be in the sky and how bright
 - `flyby.py` gets a pass's path from JPL Horizons and lays it flat in its own plane
-- `app.py` is the dashboard
-- `scripts/live_check.py` checks the live services against known facts, daily in GitHub Actions
+- `orbit3d.py` draws orbits from their elements for the 3D view (a simple two-body model)
+- `share_card.py` draws the share images
+- `scripts/live_check.py` checks the live services against known facts
+- `scripts/app_check.py` opens the live app in a browser and waits for the home page
+- `scripts/build_site.py` builds the landing page and calendar feed for GitHub Pages
+- `scripts/load_test.py` opens many tabs at once and times each page load
+- `docs/` holds the landing page, its preview image and video, and the case study
 - `tests/` covers parsing, joins, the cross-check's real edge cases, caching, failures and the dashboard itself, run headless
 
 ## Checks
 
-The unit tests run on every push, using saved answers so they never depend on the network. A second workflow, `live data check`, runs once a day against the real services. It checks that the next week has passes, that JPL still puts Apophis's 2029 pass at about 38,012 km and magnitude 3.1, and that the Sentry, hazardous asteroid, Small-Body Database and Horizons answers still parse. It checks NeoWs too when the repo has a `NASA_API_KEY` secret. Run it locally with `python scripts/live_check.py`.
+The unit tests run on every push, using saved answers so they never depend on the network. Three scheduled workflows watch the live app.
+
+- **Live data check**, daily. It checks that the next week has passes, that JPL still puts Apophis's 2029 pass at about 38,012 km and magnitude 3.1, and that the Sentry, hazardous asteroid, Small-Body Database and Horizons answers still parse. It checks NeoWs too when the repo has a `NASA_API_KEY` secret. Run it locally with `python scripts/live_check.py`.
+- **App check**, every six hours. It opens the live app in a real browser and fails if the home page doesn't load or shows an error. The visits also keep Streamlit Community Cloud from putting the app to sleep.
+- **Site**, daily. It rebuilds the landing page and the calendar feed.
+
+GitHub turns off scheduled workflows in a repo with no commits for 60 days. If that happens, turn them back on from the Actions tab.
+
+## Calendar feed
+
+The landing page offers a calendar to subscribe to. It lists passes in the next 60 days that come closer than the Moon, or that are at least 100 m wide and within 10 lunar distances, and is rebuilt daily from JPL's list.
+
+## Load test
+
+`python scripts/load_test.py http://localhost:8501 10 25 50` opens that many tabs at once and times each until the home page is ready. On a 4 core machine running both the server and the browsers, the medians were 5.1 s for 10 tabs, 14.4 s for 25 and 28.3 s for 50, with no failures. Building the home page's flyby animation once per pass, instead of on every visit, cut server time per visit from about 0.7 s to 0.15 s.
 
 ## Privacy
 
-No accounts, and the app stores nothing about visitors. A location entered for "Can I see it?" is rounded to about 1 km, sent only to JPL Horizons, and held in server memory for up to 6 hours with the answer. It is never written to disk or put in the page address. Hosting is on Streamlit Community Cloud, which keeps its own usage data under Streamlit's privacy policy.
+No accounts, and the app stores nothing about visitors. A location entered for "Can I see it?" is rounded to about 1 km, sent only to JPL Horizons, and held in server memory for up to 6 hours with the answer. It is never written to disk or put in the page address. If you turn on "Remember on this device", it is kept in your browser's local storage, and "Forget" clears it. Hosting is on Streamlit Community Cloud, which keeps its own usage data under Streamlit's privacy policy.
 
 ## Disclaimer
 
 This is an independent project, not an official NASA or JPL product, and is not endorsed by either. For authoritative data use JPL's CNEOS site, cneos.jpl.nasa.gov.
 
+## License
+
+The code is under the MIT license, in `LICENSE`. The data belongs to NASA/JPL and is used under their terms.
+
 ## What I'd do differently
 
-Fill this in after you've used it.
+See the end of the [case study](docs/case-study.md). It's a draft for now.

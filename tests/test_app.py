@@ -321,3 +321,13 @@ def test_object_page_draws_the_orbit(monkeypatch, tmp_path):
     specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
     assert any(t.get("type") == "scatter3d" for f in specs for t in f["data"])
     assert any("goes around the Sun every" in c.value for c in at.caption)
+
+
+def test_home_flyby_in_every_time_zone(monkeypatch, tmp_path):
+    # the home animation is cached per time zone, so each choice has to build without error
+    import json
+    for tz in ("local", "tdb", "utc"):
+        at = run(monkeypatch, tmp_path, params={"tz": tz})
+        assert not at.exception, tz
+        specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+        assert any(f.get("frames") for f in specs), tz
