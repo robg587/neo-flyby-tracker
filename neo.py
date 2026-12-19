@@ -1,0 +1,172 @@
+"""Fetch and flatten near Earth object data from the NASA NeoWs feed."""
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+load_dotenv()
+
+FEED_URL = "https://api.nasa.gov/neo/rest/v1/feed"
+LUNAR_DISTANCE_KM = 384_400
+MAX_DAYS_PER_CALL = 7
+CACHE_DIR = Path(__file__).parent / "data"
+# bump this whenever COLUMNS changes so old cache files are ignored, not misread
+CACHE_VERSION = 3
+
+COLUMNS = [
+    "spkid", "name", "date", "approach_time", "h_mag", "diameter_min_m", "diameter_max_m",
+    "miss_km", "miss_ld", "speed_kmh", "hazardous", "sentry", "jpl_url",
+]
+
+
+def today_utc():
+    """NASA's approach dates are UTC based. Use UTC so 'past' means the same thing everywhere."""
+    return datetime.now(timezone.utc).date()
+
+
+def redact(text):
+    """Strip the API key out of any error text before it reaches the screen or a log."""
+    return re.sub(r"api_key=[^&\s'\")]+", "api_key=REDACTED", str(text))
+
+
+def make_session():
+    """A session that retries brief NASA outages (5xx), but not rate limits."""
+    s = requests.Session()
+    retry = Retry(total=3, backoff_factor=1, status_forcelist=[500, 502, 503, 504],
+                  allowed_methods=["GET"], raise_on_status=False)
+    s.mount("https://", HTTPAdapter(max_retries=retry))
+    return s
+
+
+def get_key():
+    key = os.getenv("NASA_API_KEY")
+    if not key:
+        raise RuntimeError("NASA_API_KEY not found. Copy .env.example to .env and add your key.")
+    return key
+
+
+def week_chunks(start, end):
+    """Split [start, end] into ranges of at most 7 days, inclusive on both ends."""
+    if end < start:
+        raise ValueError("end date is before start date")
+    chunks = []
+    cur = start
+    while cur <= end:
+        chunk_end = min(cur + timedelta(days=MAX_DAYS_PER_CALL - 1), end)
+        chunks.append((cur, chunk_end))
+        cur = chunk_end + timedelta(days=1)
+    return chunks
+
+
+def clean_name(name):
+    """'(2026 AB)' becomes '2026 AB'. '33342 (1998 WT24)' stays as it is."""
+    name = name.strip()
+    if name.startswith("(") and name.endswith(")") and name.count("(") == 1:
+        return name[1:-1]
+    return name
+
+
+def flatten(payload):
+    """Turn the feed's {date: [objects]} shape into one row per asteroid approach."""
+    rows = []
+    for day, objects in payload["near_earth_objects"].items():
+        for o in objects:
+            approaches = o.get("close_approach_data") or []
+            # pick the approach for this day if there is one, else the first
+            ca = next((a for a in approaches if a.get("close_approach_date") == day),
+                      approaches[0] if approaches else None)
+            if ca is None:
+                continue
+            d = o["estimated_diameter"]["meters"]
+            epoch_ms = ca.get("epoch_date_close_approach")
+            rows.append({
+                # neo_reference_id is JPL's SPK-ID, the key we use to join JPL data
+                "spkid": str(o.get("neo_reference_id") or o.get("id")),
+                "name": clean_name(o["name"]),
+                "date": day,
+                # exact moment of closest approach, in UTC
+                "approach_time": (datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc).isoformat()
+                                  if epoch_ms is not None else None),
+                "h_mag": o.get("absolute_magnitude_h"),
+                "diameter_min_m": float(d["estimated_diameter_min"]),
+                "diameter_max_m": float(d["estimated_diameter_max"]),
+                "miss_km": float(ca["miss_distance"]["kilometers"]),
+                # use NASA's own lunar distance value so we match their numbers exactly
+                "miss_ld": float(ca["miss_distance"]["lunar"]),
+                "speed_kmh": float(ca["relative_velocity"]["kilometers_per_hour"]),
+                "hazardous": bool(o["is_potentially_hazardous_asteroid"]),
+                "sentry": bool(o.get("is_sentry_object", False)),
+                "jpl_url": o.get("nasa_jpl_url", ""),
+            })
+    return pd.DataFrame(rows, columns=COLUMNS)
+
+
+def fetch_chunk(start, end, key=None, session=None):
+    """Fetch one chunk of at most 7 days. Uses a local CSV cache for past weeks."""
+    CACHE_DIR.mkdir(exist_ok=True)
+    cache_file = CACHE_DIR / f"neo_v{CACHE_VERSION}_{start}_{end}.csv"
+    past = end < today_utc()
+    # only cache ranges that are fully in the past, future data can still change
+    if cache_file.exists() and past:
+        return pd.read_csv(cache_file, dtype={"spkid": str})
+
+    http = session or make_session()
+    try:
+        r = http.get(FEED_URL, params={
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "api_key": key or get_key(),
+        }, timeout=30)
+    except requests.RequestException as e:
+        # requests puts the full URL, key included, in its error text
+        raise RuntimeError(f"Could not reach NASA. {redact(e)}") from None
+    if r.status_code == 403:
+        raise RuntimeError("NASA rejected the API key (403). Check NASA_API_KEY in your .env file.")
+    if r.status_code == 429:
+        raise RuntimeError("Hit the NASA API rate limit (429). Wait a bit, or use your own key instead of DEMO_KEY.")
+    if not r.ok:
+        raise RuntimeError(f"NASA returned an error ({r.status_code}) for {start} to {end}. Try again in a minute.")
+
+    payload = r.json()
+    df = flatten(payload)
+    expected = payload.get("element_count")
+    if expected is not None and expected != len(df):
+        raise RuntimeError(f"Expected {expected} objects for {start} to {end} but parsed {len(df)}.")
+    if past:
+        df.to_csv(cache_file, index=False)
+    return df
+
+
+def fetch_range(start, end, key=None, session=None):
+    """Fetch any date range by looping week by week, then add derived columns."""
+    session = session or make_session()
+    frames = [fetch_chunk(s, e, key, session) for s, e in week_chunks(start, end)]
+    df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=COLUMNS)
+    return add_derived(df)
+
+
+def add_derived(df):
+    df = df.copy()
+    df["date"] = pd.to_datetime(df["date"])
+    df["hazardous"] = df["hazardous"].astype(bool)
+    df["sentry"] = df["sentry"].astype(bool)
+    df["spkid"] = df["spkid"].astype(str)
+    df["approach_time"] = pd.to_datetime(df["approach_time"], utc=True)
+    # geometric mean, so the dot sits in the visual middle of the bar on a log axis
+    df["diameter_mid_m"] = (df["diameter_min_m"] * df["diameter_max_m"]).pow(0.5)
+    df["lunar_distances"] = df["miss_ld"]
+    df["speed_kms"] = df["speed_kmh"] / 3600
+    return df.sort_values("diameter_max_m", ascending=False).reset_index(drop=True)
+
+
+if __name__ == "__main__":
+    today = today_utc()
+    data = fetch_range(today, today + timedelta(days=6))
+    print(f"{len(data)} approaches, {data['hazardous'].sum()} flagged hazardous")
+    print(data[["name", "date", "diameter_min_m", "diameter_max_m", "lunar_distances"]].head(10))
