@@ -5,9 +5,11 @@ from datetime import date, datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 import crosscheck
+import flyby
 import jpl
 import neo
 import visibility
@@ -18,6 +20,7 @@ HAZARD_COLORS = {"Potentially hazardous": "#d62728", "Not hazardous": "#1f77b4",
 MEASURED = "Measured (JPL database)"
 ESTIMATED = "Estimated from brightness"
 MAX_DAYS = 366
+LD_KM = neo.LUNAR_DISTANCE_KM
 AUTO_CROSSCHECK_DAYS = 31    # longer ranges need many NeoWs calls, so the check is opt in
 VIEWS = {"next": "Coming up", "charts": "Charts", "table": "All passes", "moon": "Near the Moon",
          "object": "Look up an object", "check": "NeoWs cross-check"}
@@ -361,6 +364,155 @@ def _num(x):
 
 
 # ============================================================================
+# The flyby view
+# ============================================================================
+@st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL Horizons for the path past Earth...")
+def load_flyby(spkid, center_tdb, half_span_s):
+    return flyby.to_flyby_plane(flyby.fetch_vectors(spkid, center_tdb, half_span_s))
+
+
+def default_pass(hist, now):
+    """The pass to show first: one within a year of today, the coming one before a past one,
+    else the next one, else the last."""
+    near = hist[(hist["approach_utc"] - now).abs() <= pd.Timedelta(days=365)]
+    future = hist[hist["approach_utc"] >= now]
+    if not near.empty:
+        ahead = near[near["approach_utc"] >= now]
+        return ahead.index[0] if not ahead.empty else near.index[-1]
+    return future.index[0] if not future.empty else hist.index[-1]
+
+
+def _tick_step(half_span_s):
+    for step in (600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 5 * 86400):
+        if half_span_s / step <= 4:
+            return step
+    return 10 * 86400
+
+
+def _offset_label(seconds):
+    sign = "+" if seconds > 0 else "-"
+    s = abs(seconds)
+    if s < 3600:
+        return f"{sign}{s / 60:.0f} min"
+    if s < 86400:
+        return f"{sign}{s / 3600:.0f} h"
+    return f"{sign}{s / 86400:.0f} d"
+
+
+def flyby_figure(path, miss_km, name, extent=None, height=620):
+    i = path.attrs["ca_index"]
+    ca_time = path["time_tdb"].iloc[i]
+    if extent is None:
+        extent = max(path["u"].abs().max(), path["v"].abs().max()) * 1.08
+    fig = go.Figure()
+    # rings for scale: Earth to scale, geostationary satellites, the Moon's distance
+    for radius, label, dash, show in (
+            (flyby.GEO_RADIUS_KM, "Geostationary satellites", "dash", extent < 12 * flyby.GEO_RADIUS_KM),
+            (LD_KM, "Moon's distance", "dot", extent > 0.8 * LD_KM)):
+        if show:
+            cx, cy = flyby.circle(radius)
+            fig.add_trace(go.Scatter(x=cx, y=cy, mode="lines", name=label, hoverinfo="name",
+                                     line=dict(color="#9e9e9e", dash=dash, width=1)))
+    fig.add_shape(type="circle", x0=-flyby.EARTH_RADIUS_KM, y0=-flyby.EARTH_RADIUS_KM,
+                  x1=flyby.EARTH_RADIUS_KM, y1=flyby.EARTH_RADIUS_KM,
+                  fillcolor="#2f6fb5", line=dict(color="#2f6fb5"))
+    # legend entry only; the disc itself is the shape above, drawn to scale
+    fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="Earth (to scale)",
+                             marker=dict(size=8, color="#2f6fb5")))
+    # the path, with hover in plain words
+    secs = (path["time_tdb"] - ca_time).dt.total_seconds()
+    hover = [f"{_offset_label(t) if abs(t) >= 60 else 'closest approach'}<br>"
+             f"{d:,.0f} km from Earth's center<br>{v:.1f} km/s"
+             for t, d, v in zip(secs, path["dist_km"], path["speed_kms"])]
+    fig.add_trace(go.Scatter(x=path["u"], y=path["v"], mode="lines", name=name,
+                             line=dict(color="#d62728", width=3), hovertext=hover, hoverinfo="text"))
+    # time marks either side of closest approach
+    inside = (path["u"].abs() <= extent) & (path["v"].abs() <= extent)
+    step = _tick_step(secs[inside].abs().max())
+    reach = secs[inside].abs().max()
+    marks = [k * step for k in range(-int(reach // step), int(reach // step) + 1) if k]
+    idx = [int((secs - m).abs().idxmin()) for m in marks]
+    fig.add_trace(go.Scatter(x=path["u"].iloc[idx], y=path["v"].iloc[idx], mode="markers+text",
+                             text=[_offset_label(m) for m in marks], textposition="middle right",
+                             marker=dict(size=6, color="#d62728"), name="Time from closest approach",
+                             hoverinfo="skip", textfont=dict(size=11)))
+    # direction of travel
+    j = min(len(path) - 1, i + max(3, len(path) // 6))
+    k = min(len(path) - 1, j + 3)
+    fig.add_annotation(x=path["u"].iloc[k], y=path["v"].iloc[k], ax=path["u"].iloc[j], ay=path["v"].iloc[j],
+                       xref="x", yref="y", axref="x", ayref="y", showarrow=True, arrowhead=3,
+                       arrowsize=1.5, arrowcolor="#d62728", text="")
+    # closest approach
+    fig.add_trace(go.Scatter(x=[path["u"].iloc[i]], y=[path["v"].iloc[i]], mode="markers",
+                             marker=dict(size=11, color="#d62728", line=dict(color="white", width=2)),
+                             name="Closest approach", hoverinfo="name"))
+    fig.add_annotation(x=path["u"].iloc[i], y=path["v"].iloc[i], text=f"{miss_km:,.0f} km",
+                       showarrow=False, xanchor="left", xshift=10, font=dict(size=13))
+    fig.update_xaxes(range=[-extent, extent], title_text="km", tickformat="~s", zeroline=False)
+    fig.update_yaxes(range=[-extent, extent], title_text="km", tickformat="~s", zeroline=False,
+                     scaleanchor="x", scaleratio=1)
+    fig.update_layout(height=height, margin=dict(t=20, b=10), legend=dict(orientation="h", y=-0.12),
+                      plot_bgcolor="white")
+    return fig
+
+
+def flyby_section(spkid, row):
+    st.markdown("**The flyby**")
+    miss_km, speed = float(row["miss_km"]), float(row["speed_kms"] or 0)
+    half = flyby.half_span_seconds(miss_km, speed)
+    try:
+        path = load_flyby(spkid, row["approach_time"].tz_localize(None).to_pydatetime(), half)
+    except Exception as e:
+        st.warning(f"Could not get the path from JPL Horizons. {e}")
+        return
+    if path.empty:
+        st.write("JPL Horizons returned no positions for this pass.")
+        return
+    name = row.get("name", "Path")
+    if miss_km < LD_KM:
+        # close passes get a second chart zoomed in on Earth, with its own finer path
+        zoom = max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
+        try:
+            near = load_flyby(spkid, row["approach_time"].tz_localize(None).to_pydatetime(),
+                              1.6 * zoom / max(speed, 0.5))
+        except Exception:
+            near = None
+        left, right = st.columns(2)
+        with left:
+            st.caption("Close up, Earth to scale")
+            if near is not None and not near.empty:
+                st.plotly_chart(flyby_figure(near, miss_km, name, extent=zoom, height=480), width="stretch")
+            else:
+                st.write("The close up could not be loaded.")
+        with right:
+            st.caption("Wider view, out past the Moon's distance")
+            st.plotly_chart(flyby_figure(path, miss_km, name, height=480), width="stretch")
+    else:
+        st.plotly_chart(flyby_figure(path, miss_km, name), width="stretch")
+    alt = miss_km - flyby.EARTH_RADIUS_KM
+    where = (f"{alt:,.0f} km above the surface" if alt < 2 * flyby.GEO_RADIUS_KM else
+             f"{row['miss_ld']:.2f} times the Moon's distance")
+    lines = [f"Closest approach was {miss_km:,.0f} km from Earth's center, {where}."]
+    if miss_km < flyby.GEO_RADIUS_KM:
+        lines.append("That is inside the ring of geostationary satellites.")
+    elif miss_km < LD_KM:
+        lines.append("That is inside the Moon's orbit.")
+    # Only inside the Moon's distance, over a few days, is the bend mostly Earth's pull. Farther
+    # out, a geocentric path also curves because Earth and the object both circle the Sun.
+    bend = flyby.bend_degrees(path)
+    if miss_km < LD_KM and half <= 3 * 86400 and bend >= 1:
+        lines.append(f"Earth's gravity bent its path by about {bend:.0f}° as it went by.")
+    lo, hi = row["miss_min_ld"] * LD_KM, row["miss_max_ld"] * LD_KM
+    if hi - lo > 1:
+        lines.append(f"JPL's 3-sigma range for the closest distance is {lo:,.0f} to {hi:,.0f} km.")
+    st.write(" ".join(lines))
+    st.caption("Seen from straight above the plane the object moved in, with Earth at the center. "
+               "Distances are to scale. The dotted circle marks the Moon's distance, not where the "
+               "Moon was. Marks show time before (-) and after (+) closest approach. Path from JPL "
+               "Horizons, using JPL's current orbit.")
+
+
+# ============================================================================
 # Look up one object
 # ============================================================================
 def object_view():
@@ -523,13 +675,15 @@ def object_view():
     pass_table(hist, ["time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km", "speed_kms",
                       "speed_inf_kms"], tz_label, key="hist_table")
 
-    # can I see it?
-    st.subheader("Can I see it?")
-    future = hist[hist["approach_utc"] >= now - pd.Timedelta(days=3)]
-    default = future.index[0] if not future.empty else hist.index[-1]
-    pick = st.selectbox("Pass", list(hist.index), index=int(default),
+    # one pass up close
+    st.subheader("One pass up close")
+    pick = st.selectbox("Pass", list(hist.index), index=int(default_pass(hist, now)),
                         format_func=lambda i: f"{hist.at[i, 'when']:%Y-%m-%d} at {hist.at[i, 'miss_ld']:.2f} LD")
     row = hist.loc[pick]
+    flyby_section(obj.get("spkid") or des, row)
+
+    # can I see it?
+    st.subheader("Can I see it?")
     with st.expander("Your location (optional, for height above your horizon)"):
         st.caption("Used only to ask JPL Horizons for your sky. It is not kept in the page address.")
         use_site = st.toggle("Use my location", key="use_site")

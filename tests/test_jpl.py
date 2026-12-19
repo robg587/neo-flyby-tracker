@@ -55,6 +55,22 @@ $$EOE
 *******"""
 
 
+def _vectors_text():
+    """A straight pass in a tilted plane: closest approach 40,000 km at 12:00 TDB, 10 km/s."""
+    import numpy as np
+    a, b = np.array([1.0, 1.0, 1.0]) / 3 ** 0.5, np.array([1.0, -1.0, 0.0]) / 2 ** 0.5
+    rows = []
+    for k in range(-12, 13):
+        t = k * 600
+        r, v = 40_000 * a + 10 * t * b, 10 * b
+        rows.append(f"2461399.0, A.D. 2026-Dec-24 {12 + t // 3600:02d}:{(t % 3600) // 60:02d}:00.0000, "
+                    + ", ".join(f"{x:.6E}" for x in (*r, *v)) + ",")
+    return "header\n$$SOE\n" + "\n".join(rows) + "\n$$EOE\n"
+
+
+VECTORS = _vectors_text()
+
+
 class JplSession:
     def __init__(self, fail=False, cad=CAD):
         self.fail, self.cad, self.calls = fail, cad, []
@@ -65,7 +81,7 @@ class JplSession:
         if "cad.api" in url:
             return Resp(self.cad)
         if "horizons" in url:
-            return Resp({"result": HORIZONS})
+            return Resp({"result": VECTORS if "VECTORS" in str(params.get("EPHEM_TYPE")) else HORIZONS})
         if "sentry" in url and params.get("des"):
             if params["des"] == "2026 AB":
                 return Resp({"summary": {"des": "2026 AB", "ip": "0.001", "n_imp": 2, "ts_max": "0",

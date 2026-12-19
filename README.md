@@ -48,7 +48,7 @@ The views are picked at the top of the page. The page address keeps the view, da
 - **Charts.** Miss distance vs size, and a timeline.
 - **All passes.** Every column, sortable, with a CSV download. Each row in the download carries its source, the retrieval time and JPL's orbit ID, so the numbers can be traced and cited.
 - **Near the Moon.** Passes within 0.01 AU of the Moon, the range JPL keeps for it.
-- **Look up an object.** Any asteroid or comet by name, number or designation. It shows the discovery, orbit quality, how long it has been observed, its orbit, its Sentry impact risk with each possible impact date, and every close approach to Earth from 1900 to 2200. It also answers "can I see it?" for any pass, using JPL Horizons. That gives the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves. With a location entered (never saved in the link), it also checks height above your horizon and whether the Sun is down.
+- **Look up an object.** Any asteroid or comet by name, number or designation. It shows the discovery, orbit quality, how long it has been observed, its orbit, its Sentry impact risk with each possible impact date, and every close approach to Earth from 1900 to 2200. For any pass, a flyby chart draws the path past Earth to scale, from JPL Horizons position data, seen from straight above the plane the object moved in so distances stay true. Passes inside the Moon's distance get a close up with Earth and the geostationary satellite ring drawn to scale. It also answers "can I see it?" for any pass, using JPL Horizons. That gives the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves. With a location entered (never saved in the link), it also checks height above your horizon and whether the Sun is down.
 - **NeoWs cross-check.** Coverage, time disagreements, duplicates and renamed objects. It runs on its own for ranges up to 31 days and can be turned on for longer ones.
 
 Across the views, each pass has
@@ -93,6 +93,7 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 - `neo.py` fetches the NeoWs feed and holds the name helpers
 - `crosscheck.py` matches NeoWs to JPL and reports the differences
 - `visibility.py` asks JPL Horizons where an object will be in the sky and how bright
+- `flyby.py` gets a pass's path from JPL Horizons and lays it flat in its own plane
 - `app.py` is the dashboard
 - `tests/` covers parsing, joins, the cross-check's real edge cases, caching, failures and the dashboard itself, run headless
 

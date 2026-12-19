@@ -4,6 +4,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+import flyby
 import jpl
 import neo
 import visibility
@@ -13,6 +14,7 @@ REAL = {name: getattr(jpl, name) for name in
         ("fetch_close_approaches", "fetch_sentry", "fetch_sentry_removed", "fetch_hazardous",
          "fetch_albedo", "fetch_orbit_info", "lookup_object", "fetch_sentry_object", "current_designations")}
 REAL_EPHEMERIS = visibility.ephemeris
+REAL_VECTORS = flyby.fetch_vectors
 
 
 def fake_neows(start, end):
@@ -44,6 +46,8 @@ def run(monkeypatch, tmp_path, down=(), clear=True, params=None, **toggles):
     hz = JplSession(fail="horizons" in down)
     monkeypatch.setattr(visibility, "ephemeris",
                         lambda *a, session=None, **kw: REAL_EPHEMERIS(*a, session=hz, **kw))
+    monkeypatch.setattr(flyby, "fetch_vectors",
+                        lambda *a, session=None, **kw: REAL_VECTORS(*a, session=hz, **kw))
     monkeypatch.setattr(jpl, "current_designations", lambda names, session=None: {})
     if "neows" in down:
         def broken(s, e):
@@ -188,6 +192,9 @@ def test_object_page(monkeypatch, tmp_path):
     assert any(c.value.startswith("excellent") for c in at.caption)
     assert "Not on JPL's Sentry" in text(at)
     assert "magnitude" in text(at) and "**12.5**" in text(at)
+    assert not at.warning
+    assert "Closest approach was 15,143,792 km from Earth's center, 39.40 times the Moon's distance." in text(at)
+    assert "turned its path" not in text(at)       # the fake path is straight
 
 
 def test_object_page_ambiguous_and_missing(monkeypatch, tmp_path):
@@ -201,6 +208,7 @@ def test_object_page_when_horizons_is_down(monkeypatch, tmp_path):
     at = run(monkeypatch, tmp_path, down=("horizons",), params={"v": "object", "obj": "33342"})
     assert not at.exception
     assert any("Horizons" in w.value for w in at.warning)
+    assert any("Could not get the path" in w.value for w in at.warning)
     assert metrics(at)["Orbit quality"] == "0"
 
 
