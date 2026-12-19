@@ -75,7 +75,7 @@ The question box sends Claude two things, a fixed set of rules and a JSON block 
 
 **Failures.** Refusals, cut-off answers and API errors are shown as plain messages, never as answers, and error text is never passed through, so a key can't leak onto the page. Without `ANTHROPIC_API_KEY` the box says questions are off and the rest of the page works as before.
 
-**Evaluation.** `python scripts/eval_ask.py` runs 16 questions against live JPL data for Apophis, 2024 YR4, 2026 WG2 and Eros. Grading follows fixed rules, not a second model, so runs can be compared. Fact questions must give JPL's value, off-topic and prompt-injection questions must get the "doesn't say" reply, risk questions must state Sentry's finding without claiming an impact, and any number in an answer that isn't in the facts fails the case. Each run is billed, about 2 US cents a question on Claude Opus 5.5.
+**Evaluation.** `python scripts/eval_ask.py` runs 16 questions against live JPL data for Apophis, 2024 YR4, 2026 WG2 and Eros. Grading follows fixed rules, not a second model, so runs can be compared. Fact questions must give JPL's value, off-topic and prompt-injection questions must get the "doesn't say" reply, risk questions must state Sentry's finding without claiming an impact, and any number in an answer that isn't in the facts fails the case. Each run is billed, about 2 US cents a question on Claude Opus 5.5. The `ask eval` workflow runs it in GitHub Actions when started by hand, using an `ANTHROPIC_API_KEY` repo secret, and never on a schedule.
 
 To turn it on, add the key next to the NASA one, in `.env` locally or in the Streamlit secrets:
 
