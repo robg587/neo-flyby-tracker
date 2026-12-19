@@ -15,6 +15,7 @@ import visibility
 from ui.core import *  # noqa: F401,F403
 from ui.core import _num
 from ui.flyby_ui import default_pass, flyby_section
+from ui.orbit_ui import orbit_section
 from ui.site_store import parse_site, site_store
 
 
@@ -192,6 +193,7 @@ def object_view():
                         format_func=lambda i: f"{hist.at[i, 'when']:%Y-%m-%d} at {hist.at[i, 'miss_ld']:.2f} × the Moon's distance")
     row = hist.loc[pick]
     flyby_section(obj.get("spkid") or des, row)
+    orbit_section(orbit, obj.get("fullname", des), row)
 
     # can I see it?
     st.subheader("Can I see it?")

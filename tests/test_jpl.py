@@ -38,8 +38,11 @@ OBJECT = {"object": {"des": "33342", "fullname": "33342 (1998 WT24)", "spkid": "
                      "kind": "an", "neo": True, "pha": True, "orbit_class": {"name": "Aten"}},
           "orbit": {"condition_code": "0", "data_arc": "9908", "n_obs_used": 2500, "moid": "0.0047",
                     "first_obs": "1998-11-25", "last_obs": "2026-01-10", "orbit_id": "80",
-                    "soln_date": "2026-02-01", "elements": [{"name": "a", "value": "0.718"},
-                                                            {"name": "per", "value": "222"}]},
+                    "soln_date": "2026-02-01", "epoch": "2461200.5",
+                    "elements": [{"name": "a", "value": "0.718"}, {"name": "per", "value": "222"},
+                                 {"name": "e", "value": "0.418"}, {"name": "i", "value": "7.4"},
+                                 {"name": "om", "value": "81.6"}, {"name": "w", "value": "167.8"},
+                                 {"name": "ma", "value": "120.0"}, {"name": "n", "value": "1.62"}]},
           "phys_par": [{"name": "H", "value": "18.02"}, {"name": "diameter", "value": "0.432"}],
           "discovery": {"discovery": "Discovered 1998 Nov. 25 by LINEAR at Socorro."}}
 

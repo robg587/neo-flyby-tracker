@@ -12,7 +12,8 @@ import flyby
 import jpl
 import neo
 
-from ui.core import LD_KM, shown_times
+import share_card
+from ui.core import APP_URL, LD_KM, km_text, moon_times, shown_times
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL Horizons for the path past Earth...", max_entries=300)
@@ -53,7 +54,7 @@ def _offset_label(seconds):
     return f"{sign}{s / 86400:.0f} d"
 
 
-def flyby_figure(path, miss_km, name, extent=None, height=620):
+def flyby_figure(path, miss_km, name, extent=None, height=620, lo_km=None, hi_km=None):
     i = path.attrs["ca_index"]
     ca_time = path["time_tdb"].iloc[i]
     if extent is None:
@@ -96,6 +97,14 @@ def flyby_figure(path, miss_km, name, extent=None, height=620):
     fig.add_annotation(x=path["u"].iloc[k], y=path["v"].iloc[k], ax=path["u"].iloc[j], ay=path["v"].iloc[j],
                        xref="x", yref="y", axref="x", ayref="y", showarrow=True, arrowhead=3,
                        arrowsize=1.5, arrowcolor="#d62728", text="")
+    # JPL's 3-sigma range for the closest distance, drawn along the line from Earth's center
+    if lo_km is not None and hi_km is not None and hi_km > lo_km:
+        v_ca = path["v"].iloc[i]
+        fig.add_trace(go.Scatter(
+            x=[lo_km, hi_km], y=[v_ca, v_ca], mode="lines", name="JPL's 3-sigma range at closest approach",
+            line=dict(color="rgba(213,94,0,0.45)", width=12),
+            hovertext=f"Could be as close as {lo_km:,.0f} km or as far as {hi_km:,.0f} km",
+            hoverinfo="text"))
     # closest approach
     fig.add_trace(go.Scatter(x=[path["u"].iloc[i]], y=[path["v"].iloc[i]], mode="markers",
                              marker=dict(size=11, color="#d62728", line=dict(color="white", width=2)),
@@ -208,6 +217,7 @@ def flyby_section(spkid, row):
         st.write("JPL Horizons returned no positions for this pass.")
         return
     name = row.get("name", "Path")
+    lo_km, hi_km = row["miss_min_ld"] * LD_KM, row["miss_max_ld"] * LD_KM
     near, zoom = None, None
     if miss_km < LD_KM:
         # close passes get a second chart zoomed in on Earth, with its own finer path
@@ -221,14 +231,16 @@ def flyby_section(spkid, row):
         with left:
             st.caption("Close up, Earth to scale")
             if near is not None and not near.empty:
-                st.plotly_chart(flyby_figure(near, miss_km, name, extent=zoom, height=480), width="stretch")
+                st.plotly_chart(flyby_figure(near, miss_km, name, extent=zoom, height=480, lo_km=lo_km, hi_km=hi_km),
+                                width="stretch")
             else:
                 st.write("The close up could not be loaded.")
         with right:
             st.caption("Wider view, out past the Moon's distance")
-            st.plotly_chart(flyby_figure(path, miss_km, name, height=480), width="stretch")
+            st.plotly_chart(flyby_figure(path, miss_km, name, height=480, lo_km=lo_km, hi_km=hi_km),
+                            width="stretch")
     else:
-        st.plotly_chart(flyby_figure(path, miss_km, name), width="stretch")
+        st.plotly_chart(flyby_figure(path, miss_km, name, lo_km=lo_km, hi_km=hi_km), width="stretch")
     alt = miss_km - flyby.EARTH_RADIUS_KM
     where = (f"{alt:,.0f} km above the surface" if alt < 2 * flyby.GEO_RADIUS_KM else
              f"{row['miss_ld']:.2f} times the Moon's distance")
@@ -242,9 +254,11 @@ def flyby_section(spkid, row):
     bend = flyby.bend_degrees(path)
     if miss_km < LD_KM and half <= 3 * 86400 and bend >= 1:
         lines.append(f"Earth's gravity bent its path by about {bend:.0f}° as it went by.")
-    lo, hi = row["miss_min_ld"] * LD_KM, row["miss_max_ld"] * LD_KM
-    if hi - lo > 1:
-        lines.append(f"JPL's 3-sigma range for the closest distance is {lo:,.0f} to {hi:,.0f} km.")
+    if hi_km - lo_km > 1:
+        seen = (hi_km - lo_km) > 0.01 * miss_km
+        lines.append(f"JPL's 3-sigma range for the closest distance is {lo_km:,.0f} to {hi_km:,.0f} km"
+                     + (", shown as the shaded bar." if seen else
+                        ", too narrow to see at this scale. The orbit is very well known."))
     st.write(" ".join(lines))
     st.caption("Seen from straight above the plane the object moved in, with Earth at the center. "
                "Distances are to scale. The dotted circle marks the Moon's distance, not where the "
@@ -274,6 +288,8 @@ def flyby_section(spkid, row):
     future = row["approach_utc"] > pd.Timestamp.now(tz="UTC")
     st.caption(("Predicted" if future else "Computed") + " from JPL's current orbit for this "
                "object. Positions are JPL's best estimate, not a certainty.")
+    share_image_button(row, near if (miss_km < LD_KM and near is not None and not near.empty) else path,
+                       key="share_object")
 
 
 
@@ -299,6 +315,27 @@ def home_flyby(row):
         st.caption("The flyby couldn't be loaded from JPL Horizons just now. Try again in a minute.")
         return
     st.plotly_chart(fig, width="stretch", key="home_flyby")
+    share_image_button(row, path, key="share_home")
     st.caption("Press Play. Earth is at the center, to scale"
                + (", and the gray dot is the Moon" if miss_km >= LD_KM else "")
                + ". The path is predicted from JPL's current orbit.")
+
+
+def share_image_button(row, path, key):
+    """A download button for a 1200 x 630 image of this pass, sized for social posts."""
+    future = row["approach_utc"] > pd.Timestamp.now(tz="UTC")
+    name = row.get("name", "This asteroid")
+    lines = [f"{row['approach_utc']:%b %d, %Y at %H:%M} UTC.",
+             f"{moon_times(row['miss_ld'])[0].upper()}{moon_times(row['miss_ld'])[1:]}, "
+             f"{km_text(row['miss_km'])} from Earth's center."]
+    size = row.get("size_best_m")
+    if size is not None and np.isfinite(size):
+        lines.append(f"About {size:,.0f} m wide, {jpl.size_comparison(size).replace('about ', '')}.")
+    png = share_card.make_card(f"{name} {'passes' if future else 'passed'} Earth", lines,
+                               f"{APP_URL.replace('https://', '')} · Data: NASA/JPL",
+                               path_u=path["u"] if path is not None else None,
+                               path_v=path["v"] if path is not None else None,
+                               miss_km=float(row["miss_km"]))
+    st.download_button("Download a share image", png, file_name=f"{name.replace(' ', '_')}_flyby.png",
+                       mime="image/png", key=key,
+                       help="A 1200 by 630 picture of this pass, the size social sites use.")

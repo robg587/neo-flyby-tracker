@@ -313,3 +313,11 @@ def test_famous_pass_opens_that_pass(monkeypatch, tmp_path):
 def test_sky_positions_download(monkeypatch, tmp_path):
     at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342"})
     assert any("sky positions" in b.label for b in at.get("download_button"))
+
+
+def test_object_page_draws_the_orbit(monkeypatch, tmp_path):
+    import json
+    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342"})
+    specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+    assert any(t.get("type") == "scatter3d" for f in specs for t in f["data"])
+    assert any("goes around the Sun every" in c.value for c in at.caption)
