@@ -220,6 +220,16 @@ def test_object_page(monkeypatch, tmp_path):
     assert "Closest approach was 15,143,792 km from Earth's center, 39.40 times the Moon's distance." in text(at)
     assert "turned its path" not in text(at)       # the fake path is straight
 
+    # the played out version has frames, a play button and a Moon dot
+    import json
+    specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+    anim = [f for f in specs if f.get("frames")]
+    assert len(anim) == 1
+    assert len(anim[0]["frames"]) >= 20
+    assert anim[0]["layout"]["updatemenus"][0]["buttons"][0]["label"] == "▶ Play"
+    assert any(t.get("name") == "Moon" for t in anim[0]["data"])
+    assert any("Predicted" in c.value or "Computed" in c.value for c in at.caption)
+
 
 def test_object_page_ambiguous_and_missing(monkeypatch, tmp_path):
     at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "2026"})

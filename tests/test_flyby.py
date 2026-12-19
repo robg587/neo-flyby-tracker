@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -47,3 +48,29 @@ def test_fetch_vectors_asks_for_geocentric_tdb_vectors():
     assert p["EPHEM_TYPE"] == "VECTORS" and p["CENTER"] == "'500@399'" and p["TIME_TYPE"] == "TDB"
     assert p["COMMAND"] == "'DES=20033342;'"
     assert p["START_TIME"] == "'2026-12-24 10:00:00'" and p["STOP_TIME"] == "'2026-12-24 14:00:00'"
+
+
+def test_moon_vectors_use_its_horizons_id():
+    s = JplSession()
+    flyby.fetch_vectors(None, pd.Timestamp("2026-12-24 12:00"), 7200, session=s, command="301")
+    assert s.calls[0][1]["COMMAND"] == "'301'"
+
+
+def test_project_onto_flyby_plane():
+    vec = flyby.parse_vectors(VECTORS)
+    path = flyby.to_flyby_plane(vec)
+    # the object's own positions, projected, land exactly on its path
+    same = flyby.project(vec, path)
+    assert same["u"].to_numpy() == pytest.approx(path["u"].to_numpy())
+    assert same["v"].to_numpy() == pytest.approx(path["v"].to_numpy())
+    # a point straight above the plane projects to the center, and keeps its true distance
+    up = pd.DataFrame([dict(zip("xyz", np.cross(path.attrs["u_hat"], path.attrs["v_hat"]) * 1000))])
+    out = flyby.project(up, path)
+    assert out["u"].iloc[0] == pytest.approx(0, abs=1e-6) and out["v"].iloc[0] == pytest.approx(0, abs=1e-6)
+    assert out["off_plane_km"].iloc[0] == pytest.approx(1000) and out["dist_km"].iloc[0] == pytest.approx(1000)
+
+
+def test_frame_indices():
+    assert flyby.frame_indices(10) == list(range(10))
+    idx = flyby.frame_indices(241, 90)
+    assert idx[0] == 0 and idx[-1] == 240 and 85 <= len(idx) <= 90

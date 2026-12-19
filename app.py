@@ -422,6 +422,11 @@ def load_flyby(spkid, center_tdb, half_span_s):
     return flyby.to_flyby_plane(flyby.fetch_vectors(spkid, center_tdb, half_span_s))
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL Horizons where the Moon was...", max_entries=300)
+def load_moon(center_tdb, half_span_s):
+    return flyby.fetch_vectors(None, center_tdb, half_span_s, command="301")
+
+
 def default_pass(hist, now):
     """The pass to show first: one within a year of today, the coming one before a past one,
     else the next one, else the last."""
@@ -507,6 +512,88 @@ def flyby_figure(path, miss_km, name, extent=None, height=620):
     return fig
 
 
+def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
+    """The pass played out: a moving dot with a trail and a clock, and the Moon where it
+    really was, laid onto the same plane. Plotly runs the frames in the browser."""
+    i_ca = path.attrs["ca_index"]
+    ca_time = path["time_tdb"].iloc[i_ca]
+    if extent is None:
+        extent = max(path["u"].abs().max(), path["v"].abs().max()) * 1.08
+    utc = jpl.tdb_to_utc(path["time_tdb"].dt.tz_localize("UTC")).reset_index(drop=True)
+    secs = (path["time_tdb"] - ca_time).dt.total_seconds().reset_index(drop=True)
+    idx = flyby.frame_indices(len(path))
+    if i_ca not in idx:
+        idx = sorted(idx + [i_ca])
+
+    fig = go.Figure()
+    for radius, label, dash, show in (
+            (flyby.GEO_RADIUS_KM, "Geostationary satellites", "dash", extent < 12 * flyby.GEO_RADIUS_KM),
+            (LD_KM, "Moon's distance", "dot", extent > 0.8 * LD_KM)):
+        if show:
+            cx, cy = flyby.circle(radius)
+            fig.add_trace(go.Scatter(x=cx, y=cy, mode="lines", name=label, hoverinfo="skip",
+                                     line=dict(color="#9e9e9e", dash=dash, width=1)))
+    fig.add_shape(type="circle", x0=-flyby.EARTH_RADIUS_KM, y0=-flyby.EARTH_RADIUS_KM,
+                  x1=flyby.EARTH_RADIUS_KM, y1=flyby.EARTH_RADIUS_KM,
+                  fillcolor="#2f6fb5", line=dict(color="#2f6fb5"))
+    fig.add_trace(go.Scatter(x=path["u"], y=path["v"], mode="lines", name="Full path",
+                             line=dict(color="#d62728", width=1, dash="dot"), hoverinfo="skip"))
+    show_moon = moon is not None and len(moon) == len(path)
+    if show_moon:
+        fig.add_trace(go.Scatter(x=moon["u"], y=moon["v"], mode="lines", name="Moon's path",
+                                 line=dict(color="#7f7f7f", width=1), hoverinfo="skip"))
+
+    def moving(k):
+        """The traces that change from frame to frame: trail, dot, and the Moon."""
+        out = [go.Scatter(x=path["u"].iloc[: k + 1], y=path["v"].iloc[: k + 1], mode="lines",
+                          line=dict(color="#d62728", width=3), name=name, hoverinfo="skip"),
+               go.Scatter(x=[path["u"].iloc[k]], y=[path["v"].iloc[k]], mode="markers",
+                          marker=dict(size=12, color="#d62728", line=dict(color="white", width=2)),
+                          name=name, showlegend=False, hoverinfo="skip")]
+        if show_moon:
+            out.append(go.Scatter(x=[moon["u"].iloc[k]], y=[moon["v"].iloc[k]], mode="markers",
+                                  marker=dict(size=12, color="#bdbdbd", line=dict(color="#616161", width=1)),
+                                  name="Moon", hoverinfo="skip"))
+        return out + [clock(k)]
+
+    def clock(k):
+        """Time and distance, as a text trace in the top left so it moves with the frames."""
+        t = secs.iloc[k]
+        when = "closest approach" if abs(t) < 60 else _offset_label(t).replace("+", "+ ").replace("-", "- ")
+        return go.Scatter(x=[-extent * 0.97], y=[extent * 0.97], mode="text", textposition="bottom right",
+                          text=[f"<b>{utc.iloc[k]:%Y-%m-%d %H:%M} UTC</b> ({when})<br>"
+                                f"{path['dist_km'].iloc[k]:,.0f} km from Earth's center"],
+                          textfont=dict(size=13), showlegend=False, hoverinfo="skip")
+
+    first = idx[0]
+    base = len(fig.data)
+    for tr in moving(first):
+        fig.add_trace(tr)
+    moving_ids = list(range(base, len(fig.data)))
+    fig.frames = [go.Frame(data=moving(k), traces=moving_ids, name=str(k)) for k in idx]
+    play = dict(frame=dict(duration=70, redraw=False), transition=dict(duration=0),
+                fromcurrent=True, mode="immediate")
+    fig.update_layout(
+        updatemenus=[dict(type="buttons", direction="left", x=0, y=-0.09, xanchor="left", yanchor="top",
+                          pad=dict(t=0, r=10), showactive=False,
+                          buttons=[dict(label="▶ Play", method="animate", args=[None, play]),
+                                   dict(label="❚❚ Pause", method="animate",
+                                        args=[[None], dict(frame=dict(duration=0, redraw=False),
+                                                           mode="immediate")])])],
+        sliders=[dict(active=0, x=0.24, len=0.76, y=-0.09, yanchor="top", pad=dict(t=0),
+                      currentvalue=dict(visible=False), tickcolor="rgba(0,0,0,0)",
+                      font=dict(color="rgba(0,0,0,0)"),
+                      steps=[dict(method="animate", label=str(k),
+                                  args=[[str(k)], dict(frame=dict(duration=0, redraw=False),
+                                                       mode="immediate")]) for k in idx])],
+        height=height, margin=dict(t=20, b=110), plot_bgcolor="white",
+        legend=dict(orientation="h", y=-0.2), uirevision="flyby")
+    fig.update_xaxes(range=[-extent, extent], title_text=None, tickformat="~s", zeroline=False)
+    fig.update_yaxes(range=[-extent, extent], title_text=None, tickformat="~s", zeroline=False,
+                     scaleanchor="x", scaleratio=1)
+    return fig
+
+
 def flyby_section(spkid, row):
     st.markdown("**The flyby**")
     miss_km, speed = float(row["miss_km"]), float(row["speed_kms"] or 0)
@@ -520,6 +607,7 @@ def flyby_section(spkid, row):
         st.write("JPL Horizons returned no positions for this pass.")
         return
     name = row.get("name", "Path")
+    near, zoom = None, None
     if miss_km < LD_KM:
         # close passes get a second chart zoomed in on Earth, with its own finer path
         zoom = max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
@@ -561,6 +649,30 @@ def flyby_section(spkid, row):
                "Distances are to scale. The dotted circle marks the Moon's distance, not where the "
                "Moon was. Marks show time before (-) and after (+) closest approach. Path from JPL "
                "Horizons, using JPL's current orbit.")
+
+    # the same pass, played out
+    st.markdown("**Watch it go by**")
+    center = row["approach_time"].tz_localize(None).to_pydatetime()
+    if miss_km < LD_KM and near is not None and not near.empty:
+        # the close up: the Moon is far off this scale, so it is left out
+        st.plotly_chart(flyby_animation(near, miss_km, name, extent=zoom), width="stretch")
+        st.caption("The close up, played out. Press Play or drag the slider. Earth is to scale.")
+    else:
+        try:
+            moon = flyby.project(load_moon(center, half), path)
+        except Exception:
+            moon = None
+        st.plotly_chart(flyby_animation(path, miss_km, name, moon=moon), width="stretch")
+        moon_note = ""
+        if moon is not None:
+            tilt = float(moon["off_plane_km"].median())
+            moon_note = (" The gray dot is the Moon where it really was at each moment, from JPL "
+                         "Horizons. It is drawn flat onto the same plane, so it can look closer to the "
+                         f"path than it was. It sat about {tilt:,.0f} km above or below that plane.")
+        st.caption("Press Play or drag the slider." + moon_note)
+    future = row["approach_utc"] > pd.Timestamp.now(tz="UTC")
+    st.caption(("Predicted" if future else "Computed") + " from JPL's current orbit for this "
+               "object. Positions are JPL's best estimate, not a certainty.")
 
 
 # ============================================================================

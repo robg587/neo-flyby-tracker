@@ -26,21 +26,22 @@ def half_span_seconds(miss_km, speed_kms):
     return min(reach / max(speed_kms, 0.5), MAX_HALF_SPAN_DAYS * 86400)
 
 
-def fetch_vectors(spkid, center_tdb, half_span_s, intervals=240, session=None):
+def fetch_vectors(spkid, center_tdb, half_span_s, intervals=240, session=None, command=None):
     """Positions (km) and velocities (km/s) relative to Earth's center, from Horizons.
-    center_tdb is a naive or UTC-labeled datetime on the TDB scale, as JPL lists it."""
+    center_tdb is a naive or UTC-labeled datetime on the TDB scale, as JPL lists it.
+    command replaces the small body lookup, e.g. "301" for the Moon."""
     start = pd.Timestamp(center_tdb).tz_localize(None) - pd.Timedelta(seconds=half_span_s)
     stop = pd.Timestamp(center_tdb).tz_localize(None) + pd.Timedelta(seconds=half_span_s)
     q = lambda v: f"'{v}'"
     params = {
-        "format": "json", "COMMAND": q(f"DES={spkid};"), "OBJ_DATA": "NO", "MAKE_EPHEM": "YES",
+        "format": "json", "COMMAND": q(command or f"DES={spkid};"), "OBJ_DATA": "NO", "MAKE_EPHEM": "YES",
         "EPHEM_TYPE": "VECTORS", "CENTER": q("500@399"), "TIME_TYPE": "TDB",
         "START_TIME": q(start.strftime("%Y-%m-%d %H:%M:%S")),
         "STOP_TIME": q(stop.strftime("%Y-%m-%d %H:%M:%S")),
         "STEP_SIZE": q(str(intervals)),          # a bare number means that many equal steps
         "VEC_TABLE": q("2"), "OUT_UNITS": q("KM-S"), "VEC_CORR": "NONE", "CSV_FORMAT": "YES",
     }
-    label = "vectors_" + "_".join(str(v) for v in (spkid, start.strftime("%Y%m%d%H%M%S"),
+    label = "vectors_" + "_".join(str(v) for v in (command or spkid, start.strftime("%Y%m%d%H%M%S"),
                                                    int(half_span_s), intervals))
     label = "".join(c if c.isalnum() else "_" for c in label)
     payload = jpl._get_json("https://ssd.jpl.nasa.gov/api/horizons.api", params, session, label,
@@ -79,7 +80,28 @@ def to_flyby_plane(vec):
     out["off_plane_km"] = np.abs(r @ np.cross(u_hat, v_hat))
     out["speed_kms"] = np.linalg.norm(v, axis=1)
     out.attrs["ca_index"] = i
+    out.attrs["u_hat"], out.attrs["v_hat"] = u_hat, v_hat
     return out
+
+
+def project(vec, plane):
+    """Another body's positions (from fetch_vectors) laid onto plane's u, v axes, the flyby
+    plane from to_flyby_plane. Adds dist_km, its true distance from Earth's center, and
+    off_plane_km, how far above or below the flyby plane it really is."""
+    r = vec[["x", "y", "z"]].to_numpy()
+    u_hat, v_hat = plane.attrs["u_hat"], plane.attrs["v_hat"]
+    out = vec.copy()
+    out["u"], out["v"] = r @ u_hat, r @ v_hat
+    out["dist_km"] = np.linalg.norm(r, axis=1)
+    out["off_plane_km"] = np.abs(r @ np.cross(u_hat, v_hat))
+    return out
+
+
+def frame_indices(n, frames=90):
+    """About `frames` evenly spaced row numbers from 0 to n - 1, both ends included."""
+    if n <= frames:
+        return list(range(n))
+    return sorted(set(np.linspace(0, n - 1, frames).round().astype(int).tolist()))
 
 
 def bend_degrees(path):
