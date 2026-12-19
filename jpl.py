@@ -93,6 +93,33 @@ def orbit_quality_label(code):
     return f"{c} ({ORBIT_QUALITY[c]})" if c in ORBIT_QUALITY else ""
 
 
+def likely_effect(size_m):
+    """What an impact of this size would likely do, in a few words. The bands follow the ones
+    NASA's planetary defense office uses: under about 25 m most of the object breaks up high
+    in the air, 140 m and up is the size the hazardous rule is set at, 1 km and up global."""
+    if size_m is None or not np.isfinite(size_m):
+        return ""
+    if size_m < 25:
+        return "would mostly break up high in the atmosphere"
+    if size_m < 140:
+        return "could cause local damage"
+    if size_m < 1000:
+        return "could cause regional damage"
+    return "could have global effects"
+
+
+def size_comparison(size_m):
+    """A familiar thing of about the same size."""
+    if size_m is None or not np.isfinite(size_m):
+        return ""
+    # car ~4 m, bus ~12 m, blue whale ~30 m, jumbo jet ~70 m, football field ~110 m, tall skyscraper ~400 m
+    for limit, thing in ((7, "a car"), (20, "a bus"), (45, "a blue whale"), (85, "a jumbo jet"),
+                         (180, "a football field"), (650, "a skyscraper")):
+        if size_m < limit:
+            return f"about the size of {thing}"
+    return f"about {size_m / 1000:.1f} km across"
+
+
 def found_label(days):
     """Days from first sighting to closest approach, as words."""
     if days is None or not np.isfinite(days):

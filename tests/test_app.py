@@ -202,3 +202,21 @@ def test_object_page_when_horizons_is_down(monkeypatch, tmp_path):
     assert not at.exception
     assert any("Horizons" in w.value for w in at.warning)
     assert metrics(at)["Orbit quality"] == "0"
+
+
+def test_first_screen_gives_one_line_answer(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path)
+    heads = " ".join(m.value for m in at.markdown if m.value.startswith("### "))
+    # only 33342 is still to come in the fake data
+    assert "Next up: **33342 (1998 WT24)** in " in heads
+    assert "39 times the Moon's distance" in heads and "skyscraper" in heads
+
+
+def test_impact_odds_come_with_context(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path)
+    assert any("Torino scale, meaning no hazard" in c.value for c in at.caption)
+    at = run(monkeypatch, tmp_path, params={"v": "table"})
+    df = at.dataframe[0].value
+    row = df[df["name"] == "2026 AB"].iloc[0]
+    assert row["impact_odds"] == "1 in 1,000" and row["if_it_hit"] != ""
+    assert df[df["name"] == "2026 WG2"].iloc[0]["if_it_hit"] == ""

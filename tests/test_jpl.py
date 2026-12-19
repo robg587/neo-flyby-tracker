@@ -281,3 +281,15 @@ def test_sentry_object(cache):
     summary, vi = jpl.fetch_sentry_object("2026 AB", s)
     assert summary["n_imp"] == 2 and vi["ip"].max() == 8e-4
     assert jpl.fetch_sentry_object("33342", s) == (None, None)
+
+
+@pytest.mark.parametrize("size,effect", [(7, "break up high"), (20, "break up high"), (60, "local"),
+                                         (300, "regional"), (2000, "global"), (float("nan"), "")])
+def test_likely_effect(size, effect):
+    assert effect in jpl.likely_effect(size)
+
+
+@pytest.mark.parametrize("size,text", [(2, "a car"), (10, "a bus"), (30, "blue whale"), (62, "jumbo jet"),
+                                       (100, "football field"), (432, "skyscraper"), (1750, "1.8 km")])
+def test_size_comparison(size, text):
+    assert text in jpl.size_comparison(size)

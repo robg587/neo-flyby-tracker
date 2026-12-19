@@ -283,6 +283,7 @@ def decorate(df):
     df["size_source"] = np.where(df["size_measured"], MEASURED,
                                  np.where(df["size_best_m"].notna(), ESTIMATED, ""))
     df["impact_odds"] = df["impact_prob"].map(one_in)
+    df["if_it_hit"] = np.where(df["on_sentry_list"], df["size_best_m"].map(jpl.likely_effect), "")
     df["when"], tz_label = shown_times(df["approach_utc"], df["approach_time"])
     df["countdown"] = (df["approach_utc"] - pd.Timestamp.now(tz="UTC")).map(countdown)
     df.attrs["tz_label"] = tz_label
@@ -310,6 +311,8 @@ PASS_COLUMNS = {
     "hazardous": st.column_config.CheckboxColumn("Potentially hazardous"),
     "sentry_status": "Sentry list",
     "impact_odds": "Impact odds (Sentry)",
+    "if_it_hit": st.column_config.TextColumn("If it hit", help="What an object this size would "
+                                             "likely do. Shown only for objects on Sentry's list."),
     "torino_max": st.column_config.NumberColumn("Torino", format="%d"),
     "palermo_cum": st.column_config.NumberColumn("Palermo", format="%.2f"),
     "orbit_quality": st.column_config.TextColumn("Orbit quality (0 best, 9 worst)"),
@@ -462,11 +465,21 @@ def object_view():
                      "ruled out the impacts it had been watching.")
         else:
             p = _num(summary.get("ip"))
+            size = _num(summary.get("diameter")) * 1000
+            torino = summary.get("ts_max", "?")
             st.write(
                 f"On JPL's Sentry list. Combined impact odds over all {summary.get('n_imp', '?')} "
-                f"possible dates are {one_in(p)} ({p:.2e}). Torino scale {summary.get('ts_max', '?')}, "
-                f"Palermo scale {summary.get('ps_cum', '?')}. Last observed {summary.get('last_obs', '?')}. "
-                "More observations usually rule these impacts out.")
+                f"possible dates are {one_in(p)} ({p:.2e}). Torino scale {torino}"
+                + (", which means no hazard" if str(torino) == "0" else "")
+                + f". Palermo scale {summary.get('ps_cum', '?')}. Last observed {summary.get('last_obs', '?')}.")
+            if np.isfinite(size):
+                st.info(f"**For scale.** Sentry puts it at about {size:,.0f} m wide, "
+                        f"{jpl.size_comparison(size)}. An object this size {jpl.likely_effect(size)}. "
+                        "For comparison, the asteroid that exploded over Chelyabinsk, Russia in 2013 "
+                        "was about 20 m. It broke windows across the city but did not reach the ground in one piece.")
+            st.caption("Sentry lists every possible impact it can't yet rule out, even very unlikely "
+                       "ones. Almost every object on the list is eventually removed as new "
+                       "observations narrow its orbit.")
             if impacts is not None and not impacts.empty:
                 top = impacts.sort_values("ip", ascending=False).head(10)
                 top = top.assign(odds=top["ip"].map(one_in))
@@ -674,12 +687,38 @@ if df.empty:
 df = decorate(df)
 tz_label = df.attrs["tz_label"]
 
+# ---- the one line answer --------------------------------------------------
+def describe(row):
+    ld = row["miss_ld"]
+    dist = ("closer than the Moon" if ld < 1 else
+            f"{ld:.1f} times the Moon's distance" if ld < 10 else f"{ld:.0f} times the Moon's distance")
+    size = (f", {jpl.size_comparison(row['size_best_m'])}" if np.isfinite(row["size_best_m"]) else "")
+    return f"**{row['name']}** {row['countdown']}, {dist}{size}"
+
+
+if view == "next":
+    now = pd.Timestamp.now(tz="UTC")
+    upcoming = df[df["approach_utc"] >= now].sort_values("approach_utc")
+    if not upcoming.empty:
+        line = "Next up: " + describe(upcoming.iloc[0]) + "."
+        nearest = upcoming.loc[upcoming["miss_ld"].idxmin()]
+        if nearest.name != upcoming.index[0]:
+            line += " Closest still to come: " + describe(nearest) + "."
+        st.markdown(f"### {line}")
+
 # ---- summary numbers -------------------------------------------------------
 c1, c2, c3, c4, c5, c6 = st.columns(6)
 c1.metric("Passes", f"{len(df):,}")
 c2.metric("Closer than the Moon", f"{int((df['miss_ld'] < 1).sum()):,}")
 c3.metric("Potentially hazardous", f"{int(df['hazardous'].sum()):,}" if hazardous is not None else "unknown")
-c4.metric("On impact risk list", f"{int(df['on_sentry_list'].sum()):,}" if sentry is not None else "unknown")
+c4.metric("On impact risk list", f"{int(df['on_sentry_list'].sum()):,}" if sentry is not None else "unknown",
+          help="JPL's Sentry list holds objects with any impact it can't yet rule out, however "
+               "unlikely. Almost all are later removed.")
+on_list = df[df["on_sentry_list"]]
+if not on_list.empty:
+    top_torino = int(on_list["torino_max"].max()) if on_list["torino_max"].notna().any() else None
+    c4.caption("All rated 0 on the Torino scale, meaning no hazard" if top_torino == 0
+               else f"Highest Torino rating {top_torino}" if top_torino is not None else "")
 closest = df.loc[df["miss_ld"].idxmin()]
 c5.metric("Closest pass", f"{closest['miss_ld']:.2f} LD", help="Lunar distances. 1 LD is 384,400 km.")
 c5.caption(f"{closest['name']}, {closest['miss_km']:,.0f} km from Earth's center")
@@ -815,7 +854,7 @@ elif view == "table":
     st.caption("Click a column header to sort by it.")
     pass_table(df, ["name", "kind", "time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km",
                     "speed_kms", "speed_inf_kms", "size_best_m", "size_source", "diameter_min_m",
-                    "diameter_max_m", "hazardous", "sentry_status", "impact_odds", "torino_max",
+                    "diameter_max_m", "hazardous", "sentry_status", "impact_odds", "if_it_hit", "torino_max",
                     "palermo_cum", "orbit_quality", "found", "data_arc_days", "in_neows", "jpl_url"],
                tz_label, key="all_table")
     download(df, fetched_at, f"close_approaches_{start}_{end}",
