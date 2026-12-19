@@ -12,7 +12,7 @@ import flyby
 import jpl
 import neo
 
-from ui.core import LD_KM
+from ui.core import LD_KM, shown_times
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL Horizons for the path past Earth...", max_entries=300)
@@ -106,7 +106,7 @@ def flyby_figure(path, miss_km, name, extent=None, height=620):
     fig.update_yaxes(range=[-extent, extent], title_text="km", tickformat="~s", zeroline=False,
                      scaleanchor="x", scaleratio=1)
     fig.update_layout(height=height, margin=dict(t=20, b=10), legend=dict(orientation="h", y=-0.12),
-                      plot_bgcolor="white")
+                      )
     return fig
 
 
@@ -117,7 +117,8 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
     ca_time = path["time_tdb"].iloc[i_ca]
     if extent is None:
         extent = max(path["u"].abs().max(), path["v"].abs().max()) * 1.08
-    utc = jpl.tdb_to_utc(path["time_tdb"].dt.tz_localize("UTC")).reset_index(drop=True)
+    tdb = path["time_tdb"].dt.tz_localize("UTC").reset_index(drop=True)
+    clock_times, clock_zone = shown_times(jpl.tdb_to_utc(tdb).reset_index(drop=True), tdb)
     secs = (path["time_tdb"] - ca_time).dt.total_seconds().reset_index(drop=True)
     idx = flyby.frame_indices(len(path))
     if i_ca not in idx:
@@ -159,7 +160,7 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
         t = secs.iloc[k]
         when = "closest approach" if abs(t) < 60 else _offset_label(t).replace("+", "+ ").replace("-", "- ")
         return go.Scatter(x=[-extent * 0.97], y=[extent * 0.97], mode="text", textposition="bottom right",
-                          text=[f"<b>{utc.iloc[k]:%Y-%m-%d %H:%M} UTC</b> ({when})<br>"
+                          text=[f"<b>{clock_times.iloc[k]:%Y-%m-%d %H:%M} {clock_zone}</b> ({when})<br>"
                                 f"{path['dist_km'].iloc[k]:,.0f} km from Earth's center"],
                           textfont=dict(size=13), showlegend=False, hoverinfo="skip")
 
@@ -172,20 +173,22 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
     play = dict(frame=dict(duration=70, redraw=False), transition=dict(duration=0),
                 fromcurrent=True, mode="immediate")
     fig.update_layout(
-        updatemenus=[dict(type="buttons", direction="left", x=0, y=-0.09, xanchor="left", yanchor="top",
-                          pad=dict(t=0, r=10), showactive=False,
+        updatemenus=[dict(type="buttons", direction="left", x=0, y=-0.07, xanchor="left", yanchor="top",
+                          pad=dict(t=0, r=10), showactive=False, bgcolor="rgba(128,128,128,0.15)",
+                          bordercolor="rgba(128,128,128,0.5)",
                           buttons=[dict(label="▶ Play", method="animate", args=[None, play]),
                                    dict(label="❚❚ Pause", method="animate",
                                         args=[[None], dict(frame=dict(duration=0, redraw=False),
                                                            mode="immediate")])])],
-        sliders=[dict(active=0, x=0.24, len=0.76, y=-0.09, yanchor="top", pad=dict(t=0),
+        sliders=[dict(active=0, x=0, len=1, y=-0.15, yanchor="top", pad=dict(t=0),
+                      bgcolor="rgba(128,128,128,0.25)", bordercolor="rgba(128,128,128,0.5)",
                       currentvalue=dict(visible=False), tickcolor="rgba(0,0,0,0)",
                       font=dict(color="rgba(0,0,0,0)"),
                       steps=[dict(method="animate", label=str(k),
                                   args=[[str(k)], dict(frame=dict(duration=0, redraw=False),
                                                        mode="immediate")]) for k in idx])],
-        height=height, margin=dict(t=20, b=110), plot_bgcolor="white",
-        legend=dict(orientation="h", y=-0.2), uirevision="flyby")
+        height=height, margin=dict(t=20, b=150),
+        legend=dict(orientation="h", y=-0.24), uirevision="flyby")
     fig.update_xaxes(range=[-extent, extent], title_text=None, tickformat="~s", zeroline=False)
     fig.update_yaxes(range=[-extent, extent], title_text=None, tickformat="~s", zeroline=False,
                      scaleanchor="x", scaleratio=1)
@@ -272,3 +275,30 @@ def flyby_section(spkid, row):
     st.caption(("Predicted" if future else "Computed") + " from JPL's current orbit for this "
                "object. Positions are JPL's best estimate, not a certainty.")
 
+
+
+def home_flyby(row):
+    """The animation alone, for the home page: one pass, played out, with a short caption."""
+    miss_km, speed = float(row["miss_km"]), float(row["speed_kms"] or 0)
+    center = row["approach_time"].tz_localize(None).to_pydatetime()
+    name = row.get("name", "Path")
+    half = flyby.half_span_seconds(miss_km, speed)
+    try:
+        if miss_km < LD_KM:
+            zoom = max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
+            path = load_flyby(row["des"], center, 1.6 * zoom / max(speed, 0.5))
+            fig = flyby_animation(path, miss_km, name, extent=zoom, height=480)
+        else:
+            path = load_flyby(row["des"], center, half)
+            try:
+                moon = flyby.project(load_moon(center, half), path)
+            except Exception:
+                moon = None
+            fig = flyby_animation(path, miss_km, name, moon=moon, height=480)
+    except Exception:
+        st.caption("The flyby couldn't be loaded from JPL Horizons just now. Try again in a minute.")
+        return
+    st.plotly_chart(fig, width="stretch", key="home_flyby")
+    st.caption("Press Play. Earth is at the center, to scale"
+               + (", and the gray dot is the Moon" if miss_km >= LD_KM else "")
+               + ". The path is predicted from JPL's current orbit.")

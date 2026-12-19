@@ -1,4 +1,4 @@
-"""The views built on one date range of passes: Coming up, Charts, All passes, Data check."""
+"""The views built on one date range of passes: Coming up, Charts and All passes."""
 import logging
 from datetime import date, datetime, timedelta, timezone
 
@@ -13,9 +13,11 @@ import jpl
 import neo
 
 from ui.core import *  # noqa: F401,F403
+from ui.flyby_ui import home_flyby
 
 
 def passes_view(view, start, end, today):
+    warming = warm_jpl_lists(today)
     try:
         cad, fetched_at = load_passes(start, end)
     except Exception as e:
@@ -24,6 +26,7 @@ def passes_view(view, start, end, today):
         st.error(f"Could not load JPL's close approach list, so there is nothing reliable to show. {e}")
         return
 
+    wait(warming)
     sentry = optional(load_sentry, "JPL's impact risk list")
     removed = optional(load_removed, "JPL's list of objects removed from the risk list") if sentry is not None else None
     hazardous = optional(load_hazardous, "JPL's hazardous asteroid list")
@@ -31,16 +34,16 @@ def passes_view(view, start, end, today):
     orbit_info = optional(load_orbit_info, "JPL's orbit quality list")
     df = jpl.build(cad, sentry, removed, hazardous, albedo, orbit_info)
 
-    # cross-check with NeoWs; the app works without it (no key, NeoWs down, or turned off)
-    report, cross_warnings, neows_error, window = None, [], "", None
-    try:
-        checked, report, cross_warnings, window = load_daily_check(today)
-        df = df.merge(checked, on=["des", "approach_time"], how="left")
-        inside = df["approach_time"].dt.date.between(*window)
-        df["in_neows"] = df["in_neows"].where(inside, None)
-    except Exception as e:
-        df["in_neows"] = None
-        neows_error = str(e)
+    # NeoWs coverage is a column in the full table only, so other views don't wait on it
+    df["in_neows"] = None
+    if view == "table":
+        try:
+            checked, _, _, window = load_daily_check(today)
+            df = df.drop(columns="in_neows").merge(checked, on=["des", "approach_time"], how="left")
+            inside = df["approach_time"].dt.date.between(*window)
+            df["in_neows"] = df["in_neows"].where(inside, None)
+        except Exception:
+            pass
 
     df = apply_filters(df)
     if df.empty:
@@ -62,9 +65,34 @@ def passes_view(view, start, end, today):
         upcoming = df[df["approach_utc"] >= now].sort_values("approach_utc")
         if not upcoming.empty:
             st.markdown("### Next up: " + describe(upcoming.iloc[0]) + ".")
-            nearest = upcoming.loc[upcoming["miss_ld"].idxmin()]
-            if nearest.name != upcoming.index[0]:
-                st.markdown("Closest still to come: " + describe(nearest) + ".")
+        line = safety_line(sentry)
+        if line:
+            st.markdown("🛡️ " + line)
+        if not upcoming.empty:
+            first, second = st.columns([1, 1], gap="large")
+            with first:   # the flyby first, so phones show it near the top
+                nearest = upcoming.loc[upcoming["miss_ld"].idxmin()]
+                st.subheader("Closest still to come")
+                st.markdown(describe(nearest) + ".")
+                home_flyby(nearest)
+                st.button(f"Open {nearest['name']}", key="home_open", on_click=open_object,
+                          args=(nearest["des"],))
+            with second:
+                st.subheader("Coming up next")
+                st.caption(f"Soonest first. Times are {tz_label}.")
+                for _, r in upcoming.head(6).iterrows():
+                    size = (f"about {r['size_best_m']:,.0f} m, {jpl.size_comparison(r['size_best_m']).replace('about ', '')}"
+                            if np.isfinite(r["size_best_m"]) else r["kind"].lower())
+                    flags = (" · potentially hazardous" if r["hazardous"] else "") + \
+                            (" · on the impact risk list" if r["on_sentry_list"] else "")
+                    st.markdown(f"**{r['countdown']}** · {r['when']:%b %d, %H:%M} · **{r['name']}**  \n"
+                                f"{moon_times(r['miss_ld'])[0].upper() + moon_times(r['miss_ld'])[1:]} "
+                                f"({km_text(r['miss_km'])}) · {size}{flags}")
+                if len(upcoming) > 6:
+                    st.caption(f"And {len(upcoming) - 6} more, in the table further down.")
+        else:
+            st.info("Every pass in this date range has already happened. Pick dates from today on "
+                    "to see what's coming.")
 
     # ---- summary numbers -------------------------------------------------------
     with st.container(key="summary"):
@@ -112,27 +140,11 @@ def passes_view(view, start, end, today):
                    f"they had already passed and {week} less than a week before. Small asteroids are "
                    "faint until they are very close.")
 
-    # ---- coming up -------------------------------------------------------------
+    # ---- coming up: the rest -----------------------------------------------------
     if view == "next":
-        now = pd.Timestamp.now(tz="UTC")
-        upcoming = df[df["approach_utc"] >= now].sort_values("approach_utc")
-        st.subheader("Coming up next")
-        if upcoming.empty:
-            st.info("Every pass in this date range has already happened. Pick dates from today on "
-                    "to see what's coming.")
-        else:
-            st.caption(f"Soonest first. Times are {tz_label}.")
-            for _, r in upcoming.head(8).iterrows():
-                size = (f"about {r['size_best_m']:,.0f} m, {jpl.size_comparison(r['size_best_m']).replace('about ', '')}"
-                        if np.isfinite(r["size_best_m"]) else r["kind"].lower())
-                flags = (" · potentially hazardous" if r["hazardous"] else "") + \
-                        (" · on the impact risk list" if r["on_sentry_list"] else "")
-                st.markdown(f"**{r['countdown']}** · {r['when']:%b %d, %H:%M} · **{r['name']}**  \n"
-                            f"{moon_times(r['miss_ld'])[0].upper() + moon_times(r['miss_ld'])[1:]} ({km_text(r['miss_km'])}) · {size}{flags}")
-            if len(upcoming) > 8:
-                st.caption(f"And {len(upcoming) - 8} more. All of them are in the table below.")
+        if not upcoming.empty:
             look_up_picker(upcoming, "next_pick")
-            with st.expander("Every column, as a table"):
+            with st.expander(f"All {len(upcoming)} passes still to come, as a table"):
                 pass_table(upcoming, ["countdown", "name", "kind", "miss_ld", "miss_km", "size_best_m",
                                       "size_source", "speed_kms", "hazardous", "sentry_status",
                                       "orbit_quality", "found", "time_sigma"], tz_label, key="next_table")
@@ -247,43 +259,5 @@ def passes_view(view, start, end, today):
         download(df, fetched_at, f"close_approaches_{start}_{end}",
                  "Distances from Earth's center. 3-sigma ranges from JPL. Estimated sizes assume albedo 0.05 to 0.25.")
         look_up_picker(df, "all_pick")
-
-    # ---- cross-check -------------------------------------------------------------
-    elif view == "check":
-        st.subheader("Cross-check with NASA's NeoWs feed")
-        if report is None:
-            st.write("Today's cross-check could not run, so nothing is compared here. Everything in "
-                     f"the other views comes from JPL and is unaffected. ({neows_error})")
-        else:
-            for w in cross_warnings:
-                st.warning(w)
-            st.caption(f"Runs once a day for every visitor, over the eight weeks from {window[0]} to "
-                       f"{window[1]}. It doesn't follow the date range in the sidebar.")
-            lines = [
-                f"NeoWs lists {report['jpl_in_neows']:,} of the {report['jpl_passes']:,} passes JPL has in "
-                "this window.",
-            ]
-            if report["under_1ld"]:
-                lines.append(
-                    f"Of the {report['under_1ld']} passes closer than the Moon, NeoWs has "
-                    f"{report['under_1ld_in_neows']}. Most close passes are small asteroids found days "
-                    "before or after they pass, and NeoWs adds new discoveries later than JPL.")
-            if report["time_off_30min"]:
-                lines.append(
-                    f"Where both list a pass, NeoWs's time is more than 30 minutes off for "
-                    f"{report['time_off_30min']} of them (worst {report['time_off_max_min'] / 60:.1f} hours), "
-                    "most likely because it is using an older orbit.")
-            if report["duplicates_removed"]:
-                lines.append(f"NeoWs listed {report['duplicates_removed']} pass(es) twice, under an "
-                             "asteroid's old name and its newer number.")
-            if report["matched_after_rename"]:
-                lines.append(f"{report['matched_after_rename']} NeoWs pass(es) use a designation JPL has "
-                             "since merged into another, and were matched by asking JPL for the current name.")
-            if report["hazard_differs"]:
-                lines.append(f"NeoWs and JPL disagree on the hazardous flag for {report['hazard_differs']} "
-                             "asteroid(s). This app uses JPL's current list.")
-            if report["neows_not_in_jpl"] == 0:
-                lines.append("Every NeoWs pass inside 0.2 AU was found in JPL's list.")
-            st.write(" ".join(lines))
 
     footer(fetched_at)

@@ -1,5 +1,6 @@
 """Shared pieces: constants, cached data loaders, formatting and table helpers."""
 import logging
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
@@ -13,7 +14,13 @@ import jpl
 import neo
 import visibility
 
-HAZARD_COLORS = {"Potentially hazardous": "#d62728", "Not hazardous": "#1f77b4", "Comet": "#7f7f7f"}
+APP_NAME = "NEO Flyby Tracker"
+APP_URL = "https://neo-flyby-tracker.streamlit.app"
+AUTHOR = "robg587"
+AUTHOR_URL = "https://github.com/robg587"
+REPO_URL = "https://github.com/robg587/nasa-asteroid-tracker"
+# Okabe and Ito's palette, which stays distinct for the common kinds of color blindness
+HAZARD_COLORS = {"Potentially hazardous": "#D55E00", "Not hazardous": "#0072B2", "Comet": "#999999"}
 MEASURED = "Measured (JPL database)"
 ESTIMATED = "Estimated from brightness"
 MAX_DAYS = 366
@@ -22,8 +29,10 @@ LD_KM = neo.LUNAR_DISTANCE_KM
 # every visitor, so the NASA key is used about eight times a day whatever the traffic.
 CHECK_BEFORE_DAYS, CHECK_AFTER_DAYS = 28, 27
 VIEWS = {"next": "Coming up", "charts": "Charts", "table": "All passes", "moon": "Moon",
-         "object": "Look up", "check": "Data check"}
-TZ = {"utc": "UTC", "local": "My local time", "tdb": "TDB (JPL's time scale)"}
+         "late": "Found late", "famous": "Famous passes", "sky": "Visible", "object": "Look up",
+         "about": "About"}
+DATED_VIEWS = ("next", "charts", "table", "moon")
+TZ = {"local": "My local time", "utc": "UTC", "tdb": "TDB (JPL's time scale)"}
 SOURCE = ("JPL Solar System Dynamics and CNEOS, close approach database "
           "(https://ssd-api.jpl.nasa.gov/cad.api)")
 DISCLAIMER = ("This is an independent project, not an official NASA or JPL product, and is not "
@@ -175,6 +184,8 @@ def ra_hms(deg):
 
 def footer(fetched_at=None):
     st.divider()
+    st.markdown(f"Built by [{AUTHOR}]({AUTHOR_URL}) · [Source code]({REPO_URL}) · "
+                "[About the data and privacy](?v=about)")
     when = f"Data retrieved {fetched_at:%Y-%m-%d %H:%M} UTC. " if fetched_at else ""
     st.caption(
         f"{when}Sources are JPL's close approach database, Sentry, Small-Body Database and "
@@ -182,6 +193,46 @@ def footer(fetched_at=None):
         "Distances are measured from the center of Earth or the Moon. One lunar distance is "
         "384,400 km. Ranges are JPL's 3-sigma values. " + DISCLAIMER
     )
+
+
+def safety_line(sentry):
+    """One plain sentence on impact risk, from JPL's current Sentry list."""
+    if sentry is None or sentry.empty:
+        return None
+    rated = sentry[sentry["torino_max"] > 0]
+    if rated.empty:
+        return ("**No known asteroid has a meaningful chance of hitting Earth in the next 100 "
+                f"years.** All {len(sentry):,} objects on JPL's impact watch list are rated 0 on "
+                "the Torino scale, which means no hazard.")
+    top = int(rated["torino_max"].max())
+    return (f"**{len(rated)} of the {len(sentry):,} objects on JPL's impact watch list "
+            f"{'is' if len(rated) == 1 else 'are'} rated above 0 on the Torino scale** (highest "
+            f"{top} of 10). Ratings above 0 almost always drop back to 0 as new observations "
+            "narrow the orbit.")
+
+
+_warmed = {"day": None}
+_POOL = ThreadPoolExecutor(max_workers=5, thread_name_prefix="jpl-warm")
+
+
+def _attempt(fn):
+    try:
+        fn()
+    except Exception:   # the cached loaders retry, then warn and carry on
+        pass
+
+
+def warm_jpl_lists(today):
+    """Start fetching JPL's slow lists side by side, once a day per server, and return the
+    futures. Call it, load the passes, then wait on them: the first visitor waits for the
+    slowest fetch instead of all of them in a row. Each fetch saves to JPL's daily disk
+    cache, which the cached loaders then read."""
+    if _warmed["day"] == today:
+        return []
+    _warmed["day"] = today
+    return [_POOL.submit(_attempt, fn) for fn in (jpl.fetch_sentry, jpl.fetch_sentry_removed,
+                                                  jpl.fetch_hazardous, jpl.fetch_albedo,
+                                                  jpl.fetch_orbit_info)]
 
 
 def open_object(des):

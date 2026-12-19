@@ -89,7 +89,7 @@ def test_app_renders(monkeypatch, tmp_path):
     assert m["Largest"] == "432 m"
     assert "1 is on JPL's potentially hazardous list" in captions(at)
     assert "1 is on JPL's impact risk list" in captions(at)
-    at = run(monkeypatch, tmp_path, params={"v": "check"})
+    at = run(monkeypatch, tmp_path, params={"v": "about"})
     assert "NeoWs lists 1 of the 3 passes" in text(at)
 
 
@@ -111,10 +111,11 @@ def test_optional_jpl_source_down_shows_unknown(monkeypatch, tmp_path, source, l
 
 
 def test_works_without_neows(monkeypatch, tmp_path):
-    at = run(monkeypatch, tmp_path, down=("neows",), params={"v": "check"})
+    at = run(monkeypatch, tmp_path, down=("neows",), params={"v": "about"})
     assert not at.exception and not at.error
-    assert metrics(at)["Passes"] == "3"
-    assert "cross-check could not run" in text(at)
+    assert "check could not run" in text(at)
+    at = run(monkeypatch, tmp_path, down=("neows",), params={"v": "table"})
+    assert not at.exception and not at.error and metrics(at)["Passes"] == "3"
 
 
 def test_outage_is_not_cached(monkeypatch, tmp_path):
@@ -181,15 +182,21 @@ def test_download_has_source(monkeypatch, tmp_path):
 
 def test_crosscheck_runs_on_a_fixed_daily_window(monkeypatch, tmp_path):
     NEOWS_CALLS.clear()
-    run(monkeypatch, tmp_path, params={"v": "check", "from": "2026-01-01", "to": "2026-12-31"})
+    run(monkeypatch, tmp_path, params={"v": "table", "from": "2026-01-01", "to": "2026-12-31"})
     assert len(NEOWS_CALLS) == 1
     s, e = NEOWS_CALLS[0]
     assert (e - s).days == 55 and s < neo.today_utc() < e     # eight weeks around today, not the range
     # other visitors, other ranges, other views on the same day: no new NeoWs calls
     run(monkeypatch, tmp_path, clear=False, params={"v": "table", "from": "2026-03-01", "to": "2026-03-07"})
-    at = run(monkeypatch, tmp_path, clear=False, params={"v": "check"})
+    at = run(monkeypatch, tmp_path, clear=False, params={"v": "check"})   # old links land on About
     assert len(NEOWS_CALLS) == 1
-    assert "doesn't follow the date range" in " ".join(c.value for c in at.caption)
+    assert "Runs once a day for every visitor" in " ".join(c.value for c in at.caption)
+
+
+def test_home_page_skips_the_neows_check(monkeypatch, tmp_path):
+    NEOWS_CALLS.clear()
+    run(monkeypatch, tmp_path)
+    assert NEOWS_CALLS == []
 
 
 def test_range_limit(monkeypatch, tmp_path):
@@ -203,9 +210,11 @@ def test_disclaimer_on_every_page(monkeypatch, tmp_path):
         assert any("not an official NASA or JPL product" in c.value for c in at.caption)
 
 
-def test_privacy_note(monkeypatch, tmp_path):
+def test_privacy_note_and_credit(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "about"})
+    assert "stores nothing about you" in text(at)
     at = run(monkeypatch, tmp_path)
-    assert any("stores nothing" in m.value for m in at.sidebar.markdown)
+    assert "Built by [robg587]" in text(at) and "?v=about" in text(at)
 
 
 def test_object_page(monkeypatch, tmp_path):
@@ -262,3 +271,21 @@ def test_impact_odds_come_with_context(monkeypatch, tmp_path):
     row = df[df["name"] == "2026 AB"].iloc[0]
     assert row["impact_odds"] == "1 in 1,000" and row["if_it_hit"] != ""
     assert df[df["name"] == "2026 WG2"].iloc[0]["if_it_hit"] == ""
+
+
+def test_home_page_has_safety_line_and_flyby(monkeypatch, tmp_path):
+    import json
+    at = run(monkeypatch, tmp_path)
+    assert not at.exception
+    assert "No known asteroid has a meaningful chance of hitting Earth" in text(at)
+    specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+    assert any(f.get("frames") for f in specs)          # the flyby plays on the home page
+    assert any(b.label.startswith("Open ") for b in at.button)
+
+
+def test_safety_line_when_something_is_rated():
+    import pandas as pd
+    from ui.core import safety_line
+    s = pd.DataFrame({"torino_max": [0, 1, 0]})
+    assert "1 of the 3 objects" in safety_line(s) and "highest 1 of 10" in safety_line(s)
+    assert safety_line(None) is None
