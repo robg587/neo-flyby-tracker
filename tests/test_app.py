@@ -6,7 +6,7 @@ import jpl
 import neo
 from tests.test_jpl import JplSession, base
 
-REAL_SENTRY, REAL_MEASURED = jpl.fetch_sentry, jpl.fetch_measured
+REAL_SENTRY, REAL_MEASURED, REAL_REMOVED = jpl.fetch_sentry, jpl.fetch_measured, jpl.fetch_sentry_removed
 
 
 def run(monkeypatch, tmp_path, jpl_fail=False, clear_cache=True, **toggles):
@@ -17,6 +17,7 @@ def run(monkeypatch, tmp_path, jpl_fail=False, clear_cache=True, **toggles):
     # the dashboard calls fetch_sentry() and fetch_measured() with no session
     monkeypatch.setattr(jpl, "fetch_sentry", lambda session=None: REAL_SENTRY(JplSession(fail=jpl_fail)))
     monkeypatch.setattr(jpl, "fetch_measured", lambda session=None: REAL_MEASURED(JplSession(fail=jpl_fail)))
+    monkeypatch.setattr(jpl, "fetch_sentry_removed", lambda session=None: REAL_REMOVED(JplSession(fail=jpl_fail)))
     at = AppTest.from_file("../app.py", default_timeout=30)
     at.run()
     for label, value in toggles.items():

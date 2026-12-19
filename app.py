@@ -29,13 +29,19 @@ def load_sentry():
     return jpl.fetch_sentry()
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL which objects left the risk list...")
+def load_removed():
+    return jpl.fetch_sentry_removed()
+
+
 @st.cache_data(ttl=24 * 3600, show_spinner="Asking JPL for measured sizes...")
 def load_measured():
     return jpl.fetch_measured()
 
 
 def load(start, end):
-    return jpl.enrich(load_neows(start, end), sentry=load_sentry, measured=load_measured)
+    return jpl.enrich(load_neows(start, end), sentry=load_sentry, measured=load_measured,
+                      removed=load_removed)
 
 
 def one_in(p):
@@ -80,7 +86,7 @@ except Exception as e:  # show the reason instead of a stack trace
     st.error(f"Could not load data. {e}")
     st.stop()
 for w in warnings:
-    st.warning(w + " Showing NeoWs data only for that part.")
+    st.warning(w)
 
 if hazardous_only:
     df = df[df["hazardous"]]
@@ -91,6 +97,7 @@ if df.empty:
     st.info("No asteroids match these filters. Try a wider date range or turn a filter off.")
     st.stop()
 
+dupes = df.attrs.get("duplicates_removed", 0)
 df = df.copy()
 df["hazard_label"] = df["hazardous"].map({True: "Potentially hazardous", False: "Not flagged"})
 df["size_source"] = np.where(df["size_measured"], MEASURED, ESTIMATED)
@@ -107,6 +114,10 @@ c4.caption(f"{closest['name']}, {closest['miss_km']:,.0f} km")
 biggest = df.loc[df["size_best_m"].idxmax()]
 c5.metric("Largest", f"{biggest['size_best_m']:,.0f} m")
 c5.caption(f"{biggest['name']}, {'measured' if biggest['size_measured'] else 'middle of estimate'}")
+if dupes:
+    st.caption(
+        f"NASA's feed listed {dupes} pass{'es' if dupes != 1 else ''} twice, under an asteroid's old "
+        "name and its newer number. Each pass is counted once here.")
 
 # ---- chart 1: distance vs size ---------------------------------------------
 st.subheader("Miss distance vs size")
@@ -203,7 +214,7 @@ st.plotly_chart(fig2, width="stretch")
 # ---- full table ------------------------------------------------------------
 st.subheader("All approaches, largest first")
 table = df[["name", "approach_time", "size_best_m", "size_source", "diameter_min_m", "diameter_max_m",
-            "miss_km", "lunar_distances", "speed_kms", "hazardous", "impact_odds", "torino_max",
+            "miss_km", "lunar_distances", "speed_kms", "hazardous", "sentry_status", "impact_odds", "torino_max",
             "palermo_cum", "jpl_url"]].copy()
 table["approach_time"] = table["approach_time"].dt.tz_localize(None)
 table["miss_km"] = table["miss_km"].round().astype(int)
@@ -220,6 +231,7 @@ st.dataframe(
         "lunar_distances": st.column_config.NumberColumn("Miss distance (lunar distances)", format="%.2f"),
         "speed_kms": st.column_config.NumberColumn("Speed (km/s)", format="%.1f"),
         "hazardous": st.column_config.CheckboxColumn("Hazardous flag"),
+        "sentry_status": "Sentry list",
         "impact_odds": "Impact odds (Sentry)",
         "torino_max": st.column_config.NumberColumn("Torino", format="%d"),
         "palermo_cum": st.column_config.NumberColumn("Palermo", format="%.2f"),

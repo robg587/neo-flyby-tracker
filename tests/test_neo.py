@@ -105,3 +105,25 @@ def test_past_weeks_are_cached_and_reused(tmp_path, monkeypatch):
     assert len(s.calls) == 1
     assert list(first.columns) == list(second.columns)
     assert second["hazardous"].dtype == bool
+
+
+def row(name, when, spkid, km=1e7):
+    return dict(spkid=spkid, name=name, date=when[:10], approach_time=when, h_mag=20,
+                diameter_min_m=100, diameter_max_m=224, miss_km=km, miss_ld=km / 384400,
+                speed_kmh=36000, hazardous=False, sentry=False, jpl_url="")
+
+
+def test_same_pass_listed_under_old_and_new_name_is_counted_once():
+    import pandas as pd
+    df = neo.add_derived(pd.DataFrame([
+        row("2010 TK7", "2026-11-27T13:46:00+00:00", "3548081"),
+        row("706765 Ushas (2010 TK7)", "2026-11-27T13:46:00+00:00", "2706765"),
+        # same pass, one minute apart because the two records use different orbits
+        row("2020 KW7", "2026-12-07T04:29:00+00:00", "54017449"),
+        row("679757 (2020 KW7)", "2026-12-07T04:30:00+00:00", "2679757"),
+        # a real second pass months later must stay
+        row("2008 NP3", "2026-04-17T05:46:00+00:00", "3418110"),
+        row("2008 NP3", "2026-12-04T11:05:00+00:00", "3418110"),
+    ]))
+    assert sorted(df["name"]) == ["2008 NP3", "2008 NP3", "679757 (2020 KW7)", "706765 Ushas (2010 TK7)"]
+    assert df.attrs["duplicates_removed"] == 2

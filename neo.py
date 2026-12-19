@@ -51,6 +51,44 @@ def get_key():
     return key
 
 
+PROVISIONAL = re.compile(r"^\d{4} ([A-Z]{1,2}\d*|[PT]-[L123])$")
+
+
+def designation_key(name):
+    """A key both NASA and JPL agree on.
+
+    NeoWs and JPL number their IDs differently (NeoWs '2033342' is JPL '20033342'),
+    so join on the designation instead. A numbered asteroid like '33342 (1998 WT24)'
+    or '101955 Bennu (1999 RQ36)' becomes '33342'. An unnumbered one like
+    '(2011 TO)' becomes '2011 TO'.
+    """
+    name = str(name).strip()
+    inner = name[1:-1].strip() if name.startswith("(") and name.endswith(")") else name
+    # provisional designations start with a year, so check for them before numbers:
+    # '2015 MN116', '2011 TO', or old survey ones like '6344 P-L'
+    if PROVISIONAL.match(inner):
+        return inner
+    m = re.match(r"^(\d+)(?=\s|$)", inner)
+    if m:
+        return m.group(1)
+    return inner
+
+
+def designation_keys(name):
+    """Every key an object can be matched on, the main one first.
+
+    A numbered asteroid also keeps its older provisional designation as a second key:
+    '33342 (1998 WT24)' gives ['33342', '1998 WT24']. That way an asteroid JPL has
+    recently numbered still matches if one source still uses its old name.
+    """
+    keys = [designation_key(name)]
+    for alias in re.findall(r"\(([^()]+)\)", str(name)):
+        alias = alias.strip()
+        if PROVISIONAL.match(alias) and alias not in keys:
+            keys.append(alias)
+    return keys
+
+
 def week_chunks(start, end):
     """Split [start, end] into ranges of at most 7 days, inclusive on both ends."""
     if end < start:
@@ -162,7 +200,38 @@ def add_derived(df):
     df["diameter_mid_m"] = (df["diameter_min_m"] * df["diameter_max_m"]).pow(0.5)
     df["lunar_distances"] = df["miss_ld"]
     df["speed_kms"] = df["speed_kmh"] / 3600
+    df = drop_duplicate_listings(df)
     return df.sort_values("diameter_max_m", ascending=False).reset_index(drop=True)
+
+
+def drop_duplicate_listings(df):
+    """NeoWs sometimes lists one pass twice: once under an asteroid's old provisional
+    record (like '2010 TK7') and once under its newer numbered record ('706765 Ushas
+    (2010 TK7)'). They have different IDs and slightly different orbits.
+
+    Same object, passes less than a day apart, means one pass. An asteroid can't make
+    two separate close approaches to Earth within a day. Keep the numbered record,
+    which matched JPL's current orbit as well or better in the 4 pairs checked.
+    The number removed is kept in df.attrs["duplicates_removed"].
+    """
+    if df.empty:
+        df.attrs["duplicates_removed"] = 0
+        return df
+    df = df.copy()
+    keys = df["name"].map(designation_keys)
+    df["_obj"] = keys.map(lambda k: k[-1])           # old designation if there is one
+    df["_numbered"] = keys.map(lambda k: k[0].isdigit())
+    when = df["approach_time"].fillna(df["date"].dt.tz_localize("UTC"))
+    df["_when"] = when
+    df = df.sort_values(["_obj", "_when"])
+    new_pass = (df["_obj"] != df["_obj"].shift()) | (df["_when"].diff() > pd.Timedelta(days=1))
+    df["_pass"] = new_pass.cumsum()
+    before = len(df)
+    df = (df.sort_values(["_pass", "_numbered"], ascending=[True, False])
+            .drop_duplicates("_pass")
+            .drop(columns=["_obj", "_numbered", "_when", "_pass"]))
+    df.attrs["duplicates_removed"] = before - len(df)
+    return df
 
 
 if __name__ == "__main__":
