@@ -95,7 +95,16 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 - `visibility.py` asks JPL Horizons where an object will be in the sky and how bright
 - `flyby.py` gets a pass's path from JPL Horizons and lays it flat in its own plane
 - `app.py` is the dashboard
+- `scripts/live_check.py` checks the live services against known facts, daily in GitHub Actions
 - `tests/` covers parsing, joins, the cross-check's real edge cases, caching, failures and the dashboard itself, run headless
+
+## Checks
+
+The unit tests run on every push, using saved answers so they never depend on the network. A second workflow, `live data check`, runs once a day against the real services. It checks that the next week has passes, that JPL still puts Apophis's 2029 pass at about 38,012 km and magnitude 3.1, and that the Sentry, hazardous asteroid, Small-Body Database and Horizons answers still parse. It checks NeoWs too when the repo has a `NASA_API_KEY` secret. Run it locally with `python scripts/live_check.py`.
+
+## Privacy
+
+No accounts, and the app stores nothing about visitors. A location entered for "Can I see it?" is rounded to about 1 km, sent only to JPL Horizons, and held in server memory for up to 6 hours with the answer. It is never written to disk or put in the page address. Hosting is on Streamlit Community Cloud, which keeps its own usage data under Streamlit's privacy policy.
 
 ## Disclaimer
 

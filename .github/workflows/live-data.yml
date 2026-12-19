@@ -1,0 +1,30 @@
+name: live data check
+
+# Asks the real NASA and JPL services once a day and checks the answers against known
+# facts, so a format change or outage shows up here before visitors notice it.
+# GitHub turns off scheduled workflows after 60 days with no commits to the repo.
+# Turn it back on from the Actions tab, or run it by hand there.
+
+on:
+  schedule:
+    - cron: "17 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python scripts/live_check.py
+        env:
+          # optional; without it the NeoWs check is skipped
+          NASA_API_KEY: ${{ secrets.NASA_API_KEY }}

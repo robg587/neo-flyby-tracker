@@ -203,6 +203,11 @@ def test_disclaimer_on_every_page(monkeypatch, tmp_path):
         assert any("not an official NASA or JPL product" in c.value for c in at.caption)
 
 
+def test_privacy_note(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path)
+    assert any("stores nothing" in m.value for m in at.sidebar.markdown)
+
+
 def test_object_page(monkeypatch, tmp_path):
     at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342"})
     assert not at.exception and not at.error

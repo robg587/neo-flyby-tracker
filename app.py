@@ -256,6 +256,18 @@ with st.sidebar:
             "converts to UTC or your local time unless you pick TDB."
         )
     st.caption("The page address keeps your view and filters, so you can copy it to share.")
+    with st.expander("Privacy"):
+        st.markdown(
+            "There are no accounts, and the app stores nothing "
+            "about you.\n\n"
+            "If you turn on your location under \"Can I see it?\", it is rounded to about 1 km "
+            "and sent to JPL Horizons to work out your sky. The answer is held in the server's "
+            "memory for up to 6 hours so repeat views are fast, then dropped. Your location is "
+            "never written to disk or put in the page address.\n\n"
+            "The app is hosted on Streamlit Community Cloud, which keeps its own usage data under "
+            "[Streamlit's privacy policy](https://streamlit.io/privacy-policy). Data requests go "
+            "from the server to NASA and JPL, not from your browser."
+        )
 
 # keep the address in step with the settings
 st.query_params.from_dict({k: v for k, v in {
@@ -724,7 +736,8 @@ def object_view():
     # can I see it?
     st.subheader("Can I see it?")
     with st.expander("Your location (optional, for height above your horizon)"):
-        st.caption("Used only to ask JPL Horizons for your sky. It is not kept in the page address.")
+        st.caption("Rounded to about 1 km and used only to ask JPL Horizons for your sky. It is "
+                   "not saved or kept in the page address.")
         use_site = st.toggle("Use my location", key="use_site")
         l1, l2 = st.columns(2)
         lat = l1.number_input("Latitude (°, north is +)", -90.0, 90.0, 0.0, 0.1, key="lat")
