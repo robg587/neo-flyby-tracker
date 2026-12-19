@@ -62,11 +62,28 @@ def atomic_write(path, text):
     os.replace(tmp, path)
 
 
+def _streamlit_secret():
+    """NASA_API_KEY from Streamlit's secrets, anywhere in them. Streamlit copies top level
+    secrets into the environment, but not ones inside a [section]. None if there are none."""
+    try:
+        import streamlit as st
+        secrets = st.secrets.to_dict()
+    except Exception:
+        return None
+    if secrets.get("NASA_API_KEY"):
+        return str(secrets["NASA_API_KEY"])
+    for v in secrets.values():
+        if isinstance(v, dict) and v.get("NASA_API_KEY"):
+            return str(v["NASA_API_KEY"])
+    return None
+
+
 def get_key():
-    key = os.getenv("NASA_API_KEY")
+    key = (os.getenv("NASA_API_KEY") or "").strip() or _streamlit_secret()
     if not key:
-        raise RuntimeError("NASA_API_KEY not found. Copy .env.example to .env and add your key.")
-    return key
+        raise RuntimeError("No NASA key found. On Streamlit Cloud, add NASA_API_KEY in the app's "
+                           "Settings under Secrets. Running locally, put it in a .env file.")
+    return key.strip()
 
 
 PROVISIONAL = re.compile(r"^\d{4} ([A-Z]{1,2}\d*|[PT]-[L123])$")

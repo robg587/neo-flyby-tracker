@@ -127,3 +127,27 @@ def test_same_pass_listed_under_old_and_new_name_is_counted_once():
     ]))
     assert sorted(df["name"]) == ["2008 NP3", "2008 NP3", "679757 (2020 KW7)", "706765 Ushas (2010 TK7)"]
     assert df.attrs["duplicates_removed"] == 2
+
+
+def test_key_from_a_streamlit_secret_section(monkeypatch):
+    import streamlit as st
+    monkeypatch.delenv("NASA_API_KEY", raising=False)
+
+    class Secrets:
+        def to_dict(self):
+            return {"nasa": {"NASA_API_KEY": " abc123 "}}
+    monkeypatch.setattr(st, "secrets", Secrets())
+    assert neo.get_key() == "abc123"
+
+
+def test_missing_key_message_mentions_streamlit_secrets(monkeypatch):
+    import pytest
+    import streamlit as st
+    monkeypatch.delenv("NASA_API_KEY", raising=False)
+
+    class Secrets:
+        def to_dict(self):
+            return {}
+    monkeypatch.setattr(st, "secrets", Secrets())
+    with pytest.raises(RuntimeError, match="Secrets"):
+        neo.get_key()
