@@ -4,7 +4,7 @@ A Streamlit dashboard of every known asteroid and comet passing within 0.2 AU of
 
 **Live app: [neo-flyby-tracker.streamlit.app](https://neo-flyby-tracker.streamlit.app)**
 
-![dashboard screenshot](screenshot.png)
+![The app: the coming passes, the charts, then Apophis in 2029 played out past Earth](docs/demo.gif)
 
 ## Run it
 

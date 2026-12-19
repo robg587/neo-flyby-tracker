@@ -733,11 +733,12 @@ def object_view():
     c[1].metric("Observed over", arc_text,
                 help=f"First seen {orbit.get('first_obs', '?')}, last seen {orbit.get('last_obs', '?')}.")
     c[2].metric("Observations used", f"{int(orbit['n_obs_used']):,}" if orbit.get("n_obs_used") else "unknown")
-    c[3].metric("Orbit gap (MOID)",
-                f"{moid * jpl.AU_KM / neo.LUNAR_DISTANCE_KM:.2f} × Moon's" if np.isfinite(moid) else "unknown",
-                help="Minimum orbit intersection distance: the closest the two orbits come to each "
-                     "other, in times the Moon's distance. It is not a pass. The two bodies are rarely at that "
-                     "spot at the same time.")
+    c[3].metric("Orbit gap (km)",
+                (f"{moid * jpl.AU_KM:,.0f}" if moid * jpl.AU_KM < 1e6 else
+                 f"{moid * jpl.AU_KM / 1e6:.2f}M") if np.isfinite(moid) else "unknown",
+                help="The MOID, or minimum orbit intersection distance: the closest the two orbits "
+                     "come to each other. It is not a pass. The two bodies are rarely at that spot at the same "
+                     "time. M means million.")
     h = _num(phys.get("H", {}).get("value"))
     d_meas = _num(phys.get("diameter", {}).get("value"))
     if np.isfinite(d_meas):
