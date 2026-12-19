@@ -1,0 +1,31 @@
+name: app check
+
+# Opens the live app in a real browser every 6 hours and fails if it doesn't load. If
+# Streamlit Cloud has put the app to sleep, the check presses the wake-up button, so these
+# visits also keep the app awake for real visitors. GitHub can start scheduled runs late.
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: python scripts/app_check.py https://neo-flyby-tracker.streamlit.app
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-check-failure
+          path: app_check_failure.png
+          if-no-files-found: ignore

@@ -4,3 +4,6 @@ data/
 __pycache__/
 .pytest_cache/
 .streamlit/secrets.toml
+_site/
+app_check_failure.png
+drafts/

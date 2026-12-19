@@ -293,24 +293,31 @@ def flyby_section(spkid, row):
 
 
 
+@st.cache_resource(max_entries=32, ttl=3600, show_spinner=False)
+def _home_figure(des, center, miss_km, speed, name, tz_key):
+    """The home page animation, built once per pass and time zone and shared by every visit.
+    Building it takes most of a visit's server time, so this keeps busy hours cheap.
+    tz_key is only part of the cache key: the clock reads the zone from the session."""
+    half = flyby.half_span_seconds(miss_km, speed)
+    if miss_km < LD_KM:
+        zoom = max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
+        path = load_flyby(jpl.horizons_id(des), center, 1.6 * zoom / max(speed, 0.5))
+        return flyby_animation(path, miss_km, name, extent=zoom, height=480), path
+    path = load_flyby(jpl.horizons_id(des), center, half)
+    try:
+        moon = flyby.project(load_moon(center, half), path)
+    except Exception:
+        moon = None
+    return flyby_animation(path, miss_km, name, moon=moon, height=480), path
+
+
 def home_flyby(row):
     """The animation alone, for the home page: one pass, played out, with a short caption."""
     miss_km, speed = float(row["miss_km"]), float(row["speed_kms"] or 0)
     center = row["approach_time"].tz_localize(None).to_pydatetime()
-    name = row.get("name", "Path")
-    half = flyby.half_span_seconds(miss_km, speed)
+    tz_key = (st.session_state["tz"], local_zone() if st.session_state["tz"] == "local" else None)
     try:
-        if miss_km < LD_KM:
-            zoom = max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
-            path = load_flyby(jpl.horizons_id(row["des"]), center, 1.6 * zoom / max(speed, 0.5))
-            fig = flyby_animation(path, miss_km, name, extent=zoom, height=480)
-        else:
-            path = load_flyby(jpl.horizons_id(row["des"]), center, half)
-            try:
-                moon = flyby.project(load_moon(center, half), path)
-            except Exception:
-                moon = None
-            fig = flyby_animation(path, miss_km, name, moon=moon, height=480)
+        fig, path = _home_figure(row["des"], center, miss_km, speed, row.get("name", "Path"), tz_key)
     except Exception:
         st.caption("The flyby couldn't be loaded from JPL Horizons just now. Try again in a minute.")
         return
@@ -319,6 +326,12 @@ def home_flyby(row):
     st.caption("Press Play. Earth is at the center, to scale"
                + (", and the gray dot is the Moon" if miss_km >= LD_KM else "")
                + ". The path is predicted from JPL's current orbit.")
+
+
+@st.cache_data(max_entries=64, ttl=3600, show_spinner=False)
+def _card(title, lines, footer, path_u, path_v, miss_km):
+    """The share image, drawn once per pass rather than on every visit."""
+    return share_card.make_card(title, list(lines), footer, path_u=path_u, path_v=path_v, miss_km=miss_km)
 
 
 def share_image_button(row, path, key):
@@ -331,11 +344,10 @@ def share_image_button(row, path, key):
     size = row.get("size_best_m")
     if size is not None and np.isfinite(size):
         lines.append(f"About {size:,.0f} m wide, {jpl.size_comparison(size).replace('about ', '')}.")
-    png = share_card.make_card(f"{name} {'passes' if future else 'passed'} Earth", lines,
-                               f"{APP_URL.replace('https://', '')} · Data: NASA/JPL",
-                               path_u=path["u"] if path is not None else None,
-                               path_v=path["v"] if path is not None else None,
-                               miss_km=float(row["miss_km"]))
+    png = _card(f"{name} {'passes' if future else 'passed'} Earth", tuple(lines),
+                f"{APP_URL.replace('https://', '')} · Data: NASA/JPL",
+                tuple(path["u"]) if path is not None else None,
+                tuple(path["v"]) if path is not None else None, float(row["miss_km"]))
     st.download_button("Download a share image", png, file_name=f"{name.replace(' ', '_')}_flyby.png",
                        mime="image/png", key=key,
                        help="A 1200 by 630 picture of this pass, the size social sites use.")
