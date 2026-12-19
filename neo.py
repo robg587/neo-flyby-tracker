@@ -1,6 +1,11 @@
-"""Fetch and flatten near Earth object data from the NASA NeoWs feed."""
+"""NASA's NeoWs feed, plus the name helpers shared with jpl.py.
+
+In this app NeoWs is the cross-check, not the main source (see jpl.py for why).
+"""
+import logging
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -11,13 +16,18 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 load_dotenv()
+log = logging.getLogger(__name__)
 
 FEED_URL = "https://api.nasa.gov/neo/rest/v1/feed"
+# mean Earth to Moon distance. NeoWs's own 'lunar' values imply about 384,570 km,
+# 0.04% more; the app computes every distance itself so it is consistent
 LUNAR_DISTANCE_KM = 384_400
 MAX_DAYS_PER_CALL = 7
 CACHE_DIR = Path(__file__).parent / "data"
 # bump this whenever COLUMNS changes so old cache files are ignored, not misread
 CACHE_VERSION = 3
+# past weeks are re-fetched after a day, so corrections NASA makes later get picked up
+CACHE_MAX_AGE_S = 24 * 3600
 
 COLUMNS = [
     "spkid", "name", "date", "approach_time", "h_mag", "diameter_min_m", "diameter_max_m",
@@ -42,6 +52,14 @@ def make_session():
                   allowed_methods=["GET"], raise_on_status=False)
     s.mount("https://", HTTPAdapter(max_retries=retry))
     return s
+
+
+def atomic_write(path, text):
+    """Write the whole file or nothing. Several visitors can load the app at once, and a
+    half written cache file would be read as bad data."""
+    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 def get_key():
@@ -124,7 +142,6 @@ def flatten(payload):
             d = o["estimated_diameter"]["meters"]
             epoch_ms = ca.get("epoch_date_close_approach")
             rows.append({
-                # neo_reference_id is JPL's SPK-ID, the key we use to join JPL data
                 "spkid": str(o.get("neo_reference_id") or o.get("id")),
                 "name": clean_name(o["name"]),
                 "date": day,
@@ -150,8 +167,8 @@ def fetch_chunk(start, end, key=None, session=None):
     CACHE_DIR.mkdir(exist_ok=True)
     cache_file = CACHE_DIR / f"neo_v{CACHE_VERSION}_{start}_{end}.csv"
     past = end < today_utc()
-    # only cache ranges that are fully in the past, future data can still change
-    if cache_file.exists() and past:
+    # only cache ranges that are fully in the past, and only for a day
+    if past and cache_file.exists() and time.time() - cache_file.stat().st_mtime < CACHE_MAX_AGE_S:
         return pd.read_csv(cache_file, dtype={"spkid": str})
 
     http = session or make_session()
@@ -163,6 +180,7 @@ def fetch_chunk(start, end, key=None, session=None):
         }, timeout=30)
     except requests.RequestException as e:
         # requests puts the full URL, key included, in its error text
+        log.warning("NeoWs request failed: %s", redact(e))
         raise RuntimeError(f"Could not reach NASA. {redact(e)}") from None
     if r.status_code == 403:
         raise RuntimeError("NASA rejected the API key (403). Check NASA_API_KEY in your .env file.")
@@ -177,7 +195,7 @@ def fetch_chunk(start, end, key=None, session=None):
     if expected is not None and expected != len(df):
         raise RuntimeError(f"Expected {expected} objects for {start} to {end} but parsed {len(df)}.")
     if past:
-        df.to_csv(cache_file, index=False)
+        atomic_write(cache_file, df.to_csv(index=False))
     return df
 
 
@@ -220,6 +238,7 @@ def drop_duplicate_listings(df):
     df = df.copy()
     keys = df["name"].map(designation_keys)
     df["_obj"] = keys.map(lambda k: k[-1])           # old designation if there is one
+    # a numbered asteroid's main key is all digits ('706765'); '2010 TK7' is not, because of the space
     df["_numbered"] = keys.map(lambda k: k[0].isdigit())
     when = df["approach_time"].fillna(df["date"].dt.tz_localize("UTC"))
     df["_when"] = when
@@ -227,7 +246,7 @@ def drop_duplicate_listings(df):
     new_pass = (df["_obj"] != df["_obj"].shift()) | (df["_when"].diff() > pd.Timedelta(days=1))
     df["_pass"] = new_pass.cumsum()
     before = len(df)
-    df = (df.sort_values(["_pass", "_numbered"], ascending=[True, False])
+    df = (df.sort_values(["_pass", "_numbered"], ascending=[True, False], kind="stable")
             .drop_duplicates("_pass")
             .drop(columns=["_obj", "_numbered", "_when", "_pass"]))
     df.attrs["duplicates_removed"] = before - len(df)
