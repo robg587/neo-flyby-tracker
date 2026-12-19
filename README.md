@@ -2,6 +2,8 @@
 
 A Streamlit dashboard of every known asteroid and comet passing within 0.2 AU of Earth (about 78 lunar distances) in a date range you pick. The pass list comes from JPL's close approach database, with JPL's impact risk list (Sentry), hazardous asteroid list and measured sizes joined on. NASA's NeoWs feed is used as a cross-check, and the dashboard shows where the two disagree.
 
+**Live app: [neo-flyby-tracker.streamlit.app](https://neo-flyby-tracker.streamlit.app)**
+
 ![dashboard screenshot](screenshot.png)
 
 ## Run it
