@@ -1,0 +1,289 @@
+"""The views built on one date range of passes: Coming up, Charts, All passes, Data check."""
+import logging
+from datetime import date, datetime, timedelta, timezone
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+import crosscheck
+import jpl
+import neo
+
+from ui.core import *  # noqa: F401,F403
+
+
+def passes_view(view, start, end, today):
+    try:
+        cad, fetched_at = load_passes(start, end)
+    except Exception as e:
+        # No fallback to NeoWs on purpose: it misses most of the closest passes, so showing it
+        # alone would quietly give a misleading picture.
+        st.error(f"Could not load JPL's close approach list, so there is nothing reliable to show. {e}")
+        return
+
+    sentry = optional(load_sentry, "JPL's impact risk list")
+    removed = optional(load_removed, "JPL's list of objects removed from the risk list") if sentry is not None else None
+    hazardous = optional(load_hazardous, "JPL's hazardous asteroid list")
+    albedo = optional(load_albedo, "measured albedos")
+    orbit_info = optional(load_orbit_info, "JPL's orbit quality list")
+    df = jpl.build(cad, sentry, removed, hazardous, albedo, orbit_info)
+
+    # cross-check with NeoWs; the app works without it (no key, NeoWs down, or turned off)
+    report, cross_warnings, neows_error, window = None, [], "", None
+    try:
+        checked, report, cross_warnings, window = load_daily_check(today)
+        df = df.merge(checked, on=["des", "approach_time"], how="left")
+        inside = df["approach_time"].dt.date.between(*window)
+        df["in_neows"] = df["in_neows"].where(inside, None)
+    except Exception as e:
+        df["in_neows"] = None
+        neows_error = str(e)
+
+    df = apply_filters(df)
+    if df.empty:
+        st.info("No asteroids match these filters. Try a wider date range or turn a filter off.")
+        footer(fetched_at)
+        return
+    df = decorate(df)
+    tz_label = df.attrs["tz_label"]
+
+    # ---- the one line answer --------------------------------------------------
+    def describe(row):
+        dist = moon_times(row["miss_ld"])
+        size = (f", {jpl.size_comparison(row['size_best_m'])}" if np.isfinite(row["size_best_m"]) else "")
+        return f"**{row['name']}** {row['countdown']}, {dist}{size}"
+
+
+    if view == "next":
+        now = pd.Timestamp.now(tz="UTC")
+        upcoming = df[df["approach_utc"] >= now].sort_values("approach_utc")
+        if not upcoming.empty:
+            st.markdown("### Next up: " + describe(upcoming.iloc[0]) + ".")
+            nearest = upcoming.loc[upcoming["miss_ld"].idxmin()]
+            if nearest.name != upcoming.index[0]:
+                st.markdown("Closest still to come: " + describe(nearest) + ".")
+
+    # ---- summary numbers -------------------------------------------------------
+    with st.container(key="summary"):
+        c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Passes", f"{len(df):,}")
+    c2.metric("Closer than the Moon", f"{int((df['miss_ld'] < 1).sum()):,}")
+    closest = df.loc[df["miss_ld"].idxmin()]
+    c3.metric("Closest", f"{closest['miss_km'] / 1e6:.2f}M km" if closest["miss_km"] >= 1e6
+              else f"{closest['miss_km']:,.0f} km", help="From Earth's center. M means million.")
+    c3.caption(f"{closest['name']}, {moon_times(closest['miss_ld'])}")
+    if df["size_best_m"].notna().any():
+        biggest = df.loc[df["size_best_m"].idxmax()]
+        c4.metric("Largest", f"{biggest['size_best_m']:,.0f} m")
+        c4.caption(f"{biggest['name']}, {'measured' if biggest['size_measured'] else 'estimated'}")
+
+    # hazard and impact risk counts, always with what they mean
+    risk = []
+    if hazardous is None:
+        risk.append("the potentially hazardous count is unknown because that JPL list didn't load")
+    else:
+        n = int(df["hazardous"].sum())
+        risk.append(f"{n} {'is' if n == 1 else 'are'} on JPL's potentially hazardous list, a label for "
+                    "large asteroids whose orbits come near Earth's, not a prediction of impact")
+    if sentry is None:
+        risk.append("the impact risk count is unknown because that JPL list didn't load")
+    else:
+        on_list = df[df["on_sentry_list"]]
+        n = len(on_list)
+        if n:
+            top = int(on_list["torino_max"].max()) if on_list["torino_max"].notna().any() else None
+            torino = (", all rated 0 on the Torino scale, meaning no hazard" if top == 0 else
+                      f", with a highest Torino rating of {top}" if top is not None else "")
+            risk.append(f"{n} {'is' if n == 1 else 'are'} on JPL's impact risk list, which holds any "
+                        f"object with a possible impact not yet ruled out{torino}")
+        else:
+            risk.append("none are on JPL's impact risk list")
+    if risk:
+        st.caption("Of these, " + ". ".join(risk) + ".")
+
+    close = df[df["miss_ld"] < 1]
+    if not close.empty and close["found_days_before"].notna().any():
+        after = int((close["found_days_before"] < 0).sum())
+        week = int(close["found_days_before"].between(0, 7).sum())
+        st.caption(f"Of the {len(close)} passes closer than the Moon here, {after} were first seen after "
+                   f"they had already passed and {week} less than a week before. Small asteroids are "
+                   "faint until they are very close.")
+
+    # ---- coming up -------------------------------------------------------------
+    if view == "next":
+        now = pd.Timestamp.now(tz="UTC")
+        upcoming = df[df["approach_utc"] >= now].sort_values("approach_utc")
+        st.subheader("Coming up next")
+        if upcoming.empty:
+            st.info("Every pass in this date range has already happened. Pick dates from today on "
+                    "to see what's coming.")
+        else:
+            st.caption(f"Soonest first. Times are {tz_label}.")
+            for _, r in upcoming.head(8).iterrows():
+                size = (f"about {r['size_best_m']:,.0f} m, {jpl.size_comparison(r['size_best_m']).replace('about ', '')}"
+                        if np.isfinite(r["size_best_m"]) else r["kind"].lower())
+                flags = (" · potentially hazardous" if r["hazardous"] else "") + \
+                        (" · on the impact risk list" if r["on_sentry_list"] else "")
+                st.markdown(f"**{r['countdown']}** · {r['when']:%b %d, %H:%M} · **{r['name']}**  \n"
+                            f"{moon_times(r['miss_ld'])[0].upper() + moon_times(r['miss_ld'])[1:]} ({km_text(r['miss_km'])}) · {size}{flags}")
+            if len(upcoming) > 8:
+                st.caption(f"And {len(upcoming) - 8} more. All of them are in the table below.")
+            look_up_picker(upcoming, "next_pick")
+            with st.expander("Every column, as a table"):
+                pass_table(upcoming, ["countdown", "name", "kind", "miss_ld", "miss_km", "size_best_m",
+                                      "size_source", "speed_kms", "hazardous", "sentry_status",
+                                      "orbit_quality", "found", "time_sigma"], tz_label, key="next_table")
+
+    # ---- charts ----------------------------------------------------------------
+    elif view == "charts":
+        st.subheader("Miss distance vs size")
+        st.caption(
+            "Most of these asteroids have never been measured. For those, size is estimated from "
+            "brightness, which depends on how reflective the surface is (albedo). The bar runs from a "
+            "dark surface (albedo 0.05, larger) to a bright one (albedo 0.25, smaller). Diamonds are "
+            "asteroids with a measured size from JPL, with the measurement's own error bar where one "
+            "is published. Both axes are log scale."
+            + (" Comets are left out, because their brightness comes mostly from gas and dust and "
+               "doesn't give a size." if (df["kind"] == "Comet").any() else "")
+        )
+        sized = df[df["size_best_m"].notna()]
+        est = sized["size_source"] == ESTIMATED
+        sigma = sized["diameter_sigma_m"].astype(float).fillna(0)
+        fig = px.scatter(
+            sized, x="miss_ld", y="size_best_m",
+            color="hazard_label", color_discrete_map=HAZARD_COLORS,
+            symbol="size_source", symbol_map={ESTIMATED: "circle", MEASURED: "diamond"},
+            error_y=np.where(est, sized["diameter_max_m"] - sized["size_best_m"], sigma),
+            error_y_minus=np.where(est, sized["size_best_m"] - sized["diameter_min_m"], sigma),
+            hover_name="name",
+            hover_data={"when": "|%Y-%m-%d %H:%M", "time_sigma": True, "miss_km": ":,.0f",
+                        "miss_min_ld": ":.3f", "miss_max_ld": ":.3f", "speed_kms": ":.1f",
+                        "diameter_min_m": ":,.0f", "diameter_max_m": ":,.0f",
+                        "diameter_measured_m": ":,.0f", "impact_odds": True, "orbit_quality": True,
+                        "miss_ld": ":.3f", "size_best_m": False, "hazard_label": False, "size_source": True},
+            labels={"miss_ld": "Distance (× Moon's distance)", "size_best_m": "Diameter (m)",
+                    "hazard_label": "", "size_source": "Size", "when": f"Closest approach ({tz_label})",
+                    "time_sigma": "Timing uncertainty", "miss_km": "Miss distance (km)",
+                    "miss_min_ld": "Could be as close as (× Moon's)", "miss_max_ld": "Or as far as (× Moon's)",
+                    "speed_kms": "Speed relative to Earth (km/s)", "orbit_quality": "Orbit quality",
+                    "diameter_min_m": "Estimate, min (m)", "diameter_max_m": "Estimate, max (m)",
+                    "diameter_measured_m": "Measured (m)", "impact_odds": "Impact odds"},
+            log_x=True, log_y=True,
+        )
+        fig.update_traces(marker=dict(size=9))
+        fig.update_xaxes(dtick=1)
+        fig.update_yaxes(dtick=1)
+        # Plotly places line labels wrongly on log axes, so draw the line and label separately.
+        # On a log axis, annotation positions are log10 of the value (log10(1) = 0).
+        fig.add_vline(x=1, line_dash="dot")
+        fig.add_annotation(x=0, xref="x", y=1, yref="paper", text="Moon's distance",
+                           showarrow=False, xanchor="left", yanchor="top", xshift=4)
+        fig.update_layout(height=560, legend=dict(orientation="h", yanchor="top", y=-0.18, title_text=""),
+                          margin=dict(t=20, b=10))
+        st.plotly_chart(fig, width="stretch")
+
+        measured = df[df["size_measured"]]
+        if not measured.empty:
+            outside = ((measured["diameter_measured_m"] < measured["diameter_min_m"]) |
+                       (measured["diameter_measured_m"] > measured["diameter_max_m"]))
+            n_out, n = int(outside.sum()), len(measured)
+            summary = (f"The one measured asteroid here {'falls outside' if n_out else 'is inside'} the estimated range."
+                       if n == 1 else f"{n_out} of the {n} measured asteroids here fall outside the estimated range.")
+            with st.expander(f"How good are the brightness estimates? {summary}"):
+                st.write(
+                    "The estimate assumes the surface reflects between 5% and 25% of sunlight. Very dark "
+                    "asteroids come out bigger than the range, very shiny ones smaller. The albedo column "
+                    "shows the measured value where JPL has one."
+                )
+                st.dataframe(
+                    measured[["name", "diameter_min_m", "diameter_max_m", "diameter_measured_m",
+                              "diameter_sigma_m", "albedo"]].assign(outside_range=outside.values),
+                    hide_index=True, width="stretch",
+                    column_config={
+                        "name": "Name",
+                        "diameter_min_m": st.column_config.NumberColumn("Estimate, min (m)", format="%.0f"),
+                        "diameter_max_m": st.column_config.NumberColumn("Estimate, max (m)", format="%.0f"),
+                        "diameter_measured_m": st.column_config.NumberColumn("Measured (m)", format="%.0f"),
+                        "diameter_sigma_m": st.column_config.NumberColumn("± (m)", format="%.0f"),
+                        "albedo": st.column_config.NumberColumn("Albedo", format="%.3f"),
+                        "outside_range": st.column_config.CheckboxColumn("Outside estimate"),
+                    },
+                )
+
+        st.subheader("When they pass")
+        st.caption(f"Time of closest approach, in {tz_label}. Dot size shows diameter. Lower means "
+                   "closer. Distances are from Earth's center.")
+        fig2 = px.scatter(
+            df, x="when", y="miss_ld", size=df["size_best_m"].fillna(df["size_best_m"].min()), size_max=30,
+            color="hazard_label", color_discrete_map=HAZARD_COLORS,
+            hover_name="name",
+            hover_data={"when": "|%Y-%m-%d %H:%M", "time_sigma": True, "miss_ld": ":.3f",
+                        "size_best_m": ":,.0f", "speed_kms": ":.1f", "hazard_label": False},
+            labels={"when": f"Closest approach ({tz_label})", "miss_ld": "Distance (× Moon's distance)",
+                    "time_sigma": "Timing uncertainty", "size_best_m": "Diameter (m)",
+                    "speed_kms": "Speed relative to Earth (km/s)", "hazard_label": ""},
+            log_y=True,
+        )
+        fig2.update_yaxes(dtick=1)
+        fig2.add_hline(y=1, line_dash="dot")
+        fig2.add_annotation(y=0, yref="y", x=1, xref="paper", text="Moon's distance",
+                            showarrow=False, xanchor="right", yanchor="bottom")
+        fig2.update_layout(height=460, legend=dict(orientation="h", yanchor="top", y=-0.2, title_text=""),
+                           margin=dict(t=20, b=10))
+        st.plotly_chart(fig2, width="stretch")
+
+    # ---- full table --------------------------------------------------------------
+    elif view == "table":
+        st.subheader("All passes, largest first")
+        st.caption("Click a column header to sort by it.")
+        pass_table(df, ["name", "kind", "time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km",
+                        "speed_kms", "speed_inf_kms", "size_best_m", "size_source", "diameter_min_m",
+                        "diameter_max_m", "hazardous", "sentry_status", "impact_odds", "if_it_hit", "torino_max",
+                        "palermo_cum", "orbit_quality", "found", "data_arc_days", "in_neows", "jpl_url"],
+                   tz_label, key="all_table")
+        download(df, fetched_at, f"close_approaches_{start}_{end}",
+                 "Distances from Earth's center. 3-sigma ranges from JPL. Estimated sizes assume albedo 0.05 to 0.25.")
+        look_up_picker(df, "all_pick")
+
+    # ---- cross-check -------------------------------------------------------------
+    elif view == "check":
+        st.subheader("Cross-check with NASA's NeoWs feed")
+        if report is None:
+            st.write("Today's cross-check could not run, so nothing is compared here. Everything in "
+                     f"the other views comes from JPL and is unaffected. ({neows_error})")
+        else:
+            for w in cross_warnings:
+                st.warning(w)
+            st.caption(f"Runs once a day for every visitor, over the eight weeks from {window[0]} to "
+                       f"{window[1]}. It doesn't follow the date range in the sidebar.")
+            lines = [
+                f"NeoWs lists {report['jpl_in_neows']:,} of the {report['jpl_passes']:,} passes JPL has in "
+                "this window.",
+            ]
+            if report["under_1ld"]:
+                lines.append(
+                    f"Of the {report['under_1ld']} passes closer than the Moon, NeoWs has "
+                    f"{report['under_1ld_in_neows']}. Most close passes are small asteroids found days "
+                    "before or after they pass, and NeoWs adds new discoveries later than JPL.")
+            if report["time_off_30min"]:
+                lines.append(
+                    f"Where both list a pass, NeoWs's time is more than 30 minutes off for "
+                    f"{report['time_off_30min']} of them (worst {report['time_off_max_min'] / 60:.1f} hours), "
+                    "most likely because it is using an older orbit.")
+            if report["duplicates_removed"]:
+                lines.append(f"NeoWs listed {report['duplicates_removed']} pass(es) twice, under an "
+                             "asteroid's old name and its newer number.")
+            if report["matched_after_rename"]:
+                lines.append(f"{report['matched_after_rename']} NeoWs pass(es) use a designation JPL has "
+                             "since merged into another, and were matched by asking JPL for the current name.")
+            if report["hazard_differs"]:
+                lines.append(f"NeoWs and JPL disagree on the hazardous flag for {report['hazard_differs']} "
+                             "asteroid(s). This app uses JPL's current list.")
+            if report["neows_not_in_jpl"] == 0:
+                lines.append("Every NeoWs pass inside 0.2 AU was found in JPL's list.")
+            st.write(" ".join(lines))
+
+    footer(fetched_at)
