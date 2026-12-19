@@ -14,6 +14,7 @@ from ui.core import (
     pass_table, ra_hms, shown_times
 )
 from ui.core import _num
+from ui.ask_ui import ask_section
 from ui.flyby_ui import default_pass, flyby_section
 from ui.orbit_ui import orbit_section
 from ui.site_store import parse_site, site_store
@@ -109,10 +110,11 @@ def object_view():
 
     # impact risk
     st.subheader("Impact risk")
+    sentry_failed = False
     try:
         summary, impacts = load_sentry_object(des)
     except Exception as e:
-        summary, impacts = None, None
+        summary, impacts, sentry_failed = None, None, True
         st.warning(f"Could not reach JPL's Sentry system. {e}")
     else:
         if summary is None:
@@ -184,6 +186,8 @@ def object_view():
                "they are from today, most of all after a very close pass. The dashed line is now.")
     pass_table(hist, ["time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km", "speed_kms",
                       "speed_inf_kms"], tz_label, key="hist_table")
+
+    ask_section(entry, summary, impacts, hist, sentry_failed=sentry_failed)
 
     # one pass up close
     st.subheader("One pass up close")

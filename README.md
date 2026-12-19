@@ -54,6 +54,7 @@ The views are picked at the top of the page. The page address keeps the view, da
 - **Famous passes.** Apophis in 2029, 2024 YR4, the record close 2020 VT4 and others, each a click from its flyby.
 - **Visible.** The brightest asteroids passing in the next 30 days, from JPL Horizons, with how bright they get and what it takes to see them.
 - **Look up.** Any asteroid or comet by name, number or designation. It shows the discovery, orbit quality, how long it has been observed, its orbit in 3D next to Earth's, its Sentry impact risk with each possible impact date, and every close approach to Earth from 1900 to 2200. For any pass, a flyby chart draws the path past Earth to scale, from JPL Horizons position data, seen from straight above the plane the object moved in so distances stay true. JPL's 3-sigma range for the closest distance is drawn as a shaded bar. Passes inside the Moon's distance get a close up with Earth and the geostationary satellite ring drawn to scale. Below the map the pass plays out as an animation with a clock, a play button and a slider. For passes farther out it also shows the Moon where it really was at each moment. It also answers "can I see it?" for any pass, using JPL Horizons. That gives the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves, with a downloadable table of sky positions. A location can be remembered on your own device, never on the server or in the link. Each pass can be saved as a 1200 by 630 share image.
+- **Ask about this asteroid.** On each object page, a visitor can ask a plain question ("Could it hit Earth?") and get a short answer written by Claude, an AI model from Anthropic. See below for how it's kept to the facts.
 - **About.** Where the data comes from, privacy, and the daily check against NASA's NeoWs feed. That check compares JPL's list with NeoWs for coverage, time disagreements, duplicates and renamed objects. It runs once a day on a fixed eight week window and is shared by every visitor, so the app makes one NeoWs call a day however many people use it.
 
 Charts use colors that stay distinct for color-blind readers, work in light and dark mode, and nothing plays until you press Play.
@@ -65,6 +66,22 @@ Across the views, each pass has
 - its size, as a range estimated from brightness (albedo 0.05 to 0.25, the same formula NeoWs uses), or JPL's measured size where one exists. Comets get no size estimate, because their brightness is mostly gas and dust.
 - JPL's "potentially hazardous" flag, explained as a size and orbit rule, not a risk estimate, plus its Sentry status with impact odds, Torino and Palermo ratings.
 - its speed relative to Earth, and its speed without Earth's pull (v-infinity).
+
+## Ask about this asteroid
+
+The question box sends Claude two things, a fixed set of rules and a JSON block of facts built from the same JPL answers the object page shows. The facts cover the name, orbit, size, Sentry status and the closest, last three and next five passes, about 1,000 tokens in all. The rules tell the model to answer only from those facts, in plain words, and to reply "The JPL data here doesn't say." when they don't cover the question or the question is off topic. It never searches the web.
+
+**Cost controls.** The app allows 100 questions a day for every visitor combined (`ASK_DAILY_LIMIT`), 5 per visit, and 300 characters a question. A question asked again the same day is answered from memory without a new request. The model runs at low effort, which keeps answers short and cheap. Set a monthly spend limit on the Anthropic account as a backstop.
+
+**Failures.** Refusals, cut-off answers and API errors are shown as plain messages, never as answers, and error text is never passed through, so a key can't leak onto the page. Without `ANTHROPIC_API_KEY` the box says questions are off and the rest of the page works as before.
+
+**Evaluation.** `python scripts/eval_ask.py` runs 16 questions against live JPL data for Apophis, 2024 YR4, 2026 WG2 and Eros. Grading follows fixed rules, not a second model, so runs can be compared. Fact questions must give JPL's value, off-topic and prompt-injection questions must get the "doesn't say" reply, risk questions must state Sentry's finding without claiming an impact, and any number in an answer that isn't in the facts fails the case. Each run is billed, about 2 US cents a question on Claude Opus 5.5.
+
+To turn it on, add the key next to the NASA one, in `.env` locally or in the Streamlit secrets:
+
+```toml
+ANTHROPIC_API_KEY = "your-anthropic-key"
+```
 
 ## Decisions worth knowing about
 
@@ -93,6 +110,7 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 - JPL Small-Body Database, `https://ssd-api.jpl.nasa.gov/sbdb_query.api` (hazardous list, albedos, orbit quality, first sighting) and `sbdb.api` (object lookups, current names)
 - JPL Horizons, `https://ssd.jpl.nasa.gov/api/horizons.api` (sky position and brightness)
 - NASA NeoWs feed, `https://api.nasa.gov/neo/rest/v1/feed`
+- Anthropic's Claude API, `https://api.anthropic.com`, for the question box only
 
 ## Files
 
@@ -105,10 +123,12 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 - `flyby.py` gets a pass's path from JPL Horizons and lays it flat in its own plane
 - `orbit3d.py` draws orbits from their elements for the 3D view (a simple two-body model)
 - `share_card.py` draws the share images
+- `ask.py` builds the facts for one object and asks Claude, within the daily limit
 - `scripts/live_check.py` checks the live services against known facts
 - `scripts/app_check.py` opens the live app in a browser and waits for the home page
 - `scripts/build_site.py` builds the landing page and calendar feed for GitHub Pages
 - `scripts/load_test.py` opens many tabs at once and times each page load
+- `scripts/eval_ask.py` grades the question box against live JPL data
 - `docs/` holds the landing page, its preview image and video, and the case study
 - `tests/` covers parsing, joins, the cross-check's real edge cases, caching, failures and the dashboard itself, run headless
 
@@ -132,7 +152,7 @@ The landing page offers a calendar to subscribe to. It lists passes in the next 
 
 ## Privacy
 
-No accounts, and the app stores nothing about visitors. A location entered for "Can I see it?" is rounded to about 1 km, sent only to JPL Horizons, and held in server memory for up to 6 hours with the answer. It is never written to disk or put in the page address. If you turn on "Remember on this device", it is kept in your browser's local storage, and "Forget" clears it. Hosting is on Streamlit Community Cloud, which keeps its own usage data under Streamlit's privacy policy.
+No accounts, and the app stores nothing about visitors. A location entered for "Can I see it?" is rounded to about 1 km, sent only to JPL Horizons, and held in server memory for up to 6 hours with the answer. It is never written to disk or put in the page address. A question typed into "Ask about this asteroid" is sent to Anthropic with JPL's data for that object, and nothing else about the visitor. If you turn on "Remember on this device", it is kept in your browser's local storage, and "Forget" clears it. Hosting is on Streamlit Community Cloud, which keeps its own usage data under Streamlit's privacy policy.
 
 ## Disclaimer
 

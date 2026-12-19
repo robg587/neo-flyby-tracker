@@ -69,6 +69,11 @@ def about_view(today):
         "hours so repeat views are fast, then dropped. Your location is never written to the "
         "server's disk or put in the page address. If you tick \"Remember on this device\", it is "
         "saved in your own browser's storage, and \"Forget\" removes it.\n\n"
+        "If you use \"Ask about this asteroid\", your question and JPL's data for that object are "
+        "sent to Anthropic, which makes the Claude AI model, to write the answer. Nothing else about "
+        "you is sent. Answers are kept in server memory for the rest of the UTC day, so the same "
+        "question asked again is answered without a new request. Anthropic handles the request under "
+        "[its privacy policy](https://www.anthropic.com/legal/privacy).\n\n"
         "The app is hosted on Streamlit Community Cloud, which keeps its own usage data under "
         "[Streamlit's privacy policy](https://streamlit.io/privacy-policy). Data requests go "
         "from the server to NASA and JPL, not from your browser.")
