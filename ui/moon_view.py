@@ -47,6 +47,8 @@ def moon_view(start, end):
     fig.update_yaxes(range=[0, jpl.MOON_MAX_DIST_AU * jpl.AU_KM * 1.05])   # 0 to the 0.01 AU JPL keeps
     fig.update_layout(height=420, margin=dict(t=20, b=10), legend=dict(orientation="h", y=-0.2, title_text=""))
     st.plotly_chart(fig, width="stretch")
+    st.caption(f"Chart summary: {len(df)} passes near the Moon. The closest is {closest['name']} at "
+               f"{closest['miss_km']:,.0f} km from the Moon's center.")
     pass_table(df, ["name", "kind", "miss_km", "time_sigma", "speed_kms", "size_best_m", "size_source",
                     "hazardous", "orbit_quality", "found", "jpl_url"], df.attrs["tz_label"], key="moon_table")
     download(df, fetched_at, f"moon_passes_{start}_{end}",

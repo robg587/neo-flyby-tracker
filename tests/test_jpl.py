@@ -309,3 +309,9 @@ def test_likely_effect(size, effect):
                                        (100, "football field"), (432, "skyscraper"), (1750, "1.8 km")])
 def test_size_comparison(size, text):
     assert text in jpl.size_comparison(size)
+
+
+def test_horizons_id():
+    assert jpl.horizons_id("99942") == "20099942"
+    assert jpl.horizons_id("33342") == "20033342"
+    assert jpl.horizons_id("2026 XC10") == "2026 XC10"

@@ -15,11 +15,13 @@ import visibility
 from ui.core import *  # noqa: F401,F403
 from ui.core import _num
 from ui.flyby_ui import default_pass, flyby_section
+from ui.site_store import parse_site, site_store
 
 
 def object_view():
     st.text_input("Asteroid or comet", key="obj",
-                  placeholder="Name, number or designation, e.g. Apophis, 433, 2026 WG2 or 169P")
+                  placeholder="Name, number or designation, e.g. Apophis, 433, 2026 WG2 or 169P",
+                  on_change=lambda: st.session_state.update({"pass": ""}))
     name = st.session_state["obj"].strip()
     if not name:
         st.info("Type a name above, or open one from the Coming up or All passes views.")
@@ -173,6 +175,10 @@ def object_view():
     fig.update_yaxes(dtick=1)   # powers of ten only; plotly's in-between labels read as "5, 2"
     fig.update_layout(height=380, margin=dict(t=20, b=10))
     st.plotly_chart(fig, width="stretch")
+    nearest_ = hist.loc[hist["miss_ld"].idxmin()]
+    st.caption(f"Chart summary: {len(hist)} passes within 0.2 AU between {hist['when'].min():%Y} and "
+               f"{hist['when'].max():%Y}. The closest is on {nearest_['when']:%Y-%m-%d}, at "
+               f"{nearest_['miss_km']:,.0f} km.")
     st.caption("Bars are JPL's 3-sigma distance range. Predictions get less certain the further "
                "they are from today, most of all after a very close pass. The dashed line is now.")
     pass_table(hist, ["time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km", "speed_kms",
@@ -180,20 +186,37 @@ def object_view():
 
     # one pass up close
     st.subheader("One pass up close")
-    pick = st.selectbox("Pass", list(hist.index), index=int(default_pass(hist, now)),
+    wanted = hist.index[hist["approach_time"].dt.strftime("%Y-%m-%d") == st.session_state.get("pass", "")]
+    first = int(wanted[0]) if len(wanted) else int(default_pass(hist, now))
+    pick = st.selectbox("Pass", list(hist.index), index=first,
                         format_func=lambda i: f"{hist.at[i, 'when']:%Y-%m-%d} at {hist.at[i, 'miss_ld']:.2f} × the Moon's distance")
     row = hist.loc[pick]
     flyby_section(obj.get("spkid") or des, row)
 
     # can I see it?
     st.subheader("Can I see it?")
-    with st.expander("Your location (optional, for height above your horizon)"):
+    # a location saved on this device fills itself in; it never reaches the page address
+    ss = st.session_state
+    action = None
+    if ss.get("remember_site") and ss.get("use_site"):
+        action = "save"
+        ss["site_loaded"] = True          # so turning it off later forgets it
+    elif ss.get("site_loaded") and not ss.get("remember_site"):
+        action = "forget"
+    saved = parse_site(site_store(action, f"{ss.get('lat', 0.0):.2f},{ss.get('lon', 0.0):.2f}"))
+    if saved and not ss.get("site_loaded"):
+        ss.update({"lat": saved[0], "lon": saved[1], "use_site": True, "remember_site": True,
+                   "site_loaded": True})
+    with st.expander("Your location (optional, for height above your horizon)",
+                     expanded=bool(ss.get("use_site"))):
         st.caption("Rounded to about 1 km and used only to ask JPL Horizons for your sky. It is "
-                   "not saved or kept in the page address.")
+                   "never saved on the server or put in the page address.")
         use_site = st.toggle("Use my location", key="use_site")
         l1, l2 = st.columns(2)
         lat = l1.number_input("Latitude (°, north is +)", -90.0, 90.0, 0.0, 0.1, key="lat")
         lon = l2.number_input("Longitude (°, east is +)", -180.0, 180.0, 0.0, 0.1, key="lon")
+        st.toggle("Remember on this device", key="remember_site",
+                  help="Saved only in this browser's storage. Turn this off to forget it.")
     site = (round(lat, 2), round(lon, 2), 0.0) if use_site else None
     if not site and row["miss_ld"] < 1:
         st.caption("This pass is close enough that where you stand on Earth changes where it "
@@ -241,4 +264,18 @@ def object_view():
                f"magnitude or more. Observable means at least {visibility.MIN_ELONGATION}° from "
                "the Sun in the sky" + (f", {visibility.MIN_ALTITUDE}° above your horizon and the "
                "Sun down." if site else ". Add your location to check your horizon and darkness."))
+
+    # the positions themselves, for planetarium or telescope software
+    cols = ["time_utc", "ra_deg", "dec_deg", "mag", "elongation_deg", "rate_arcsec_min", "delta_au"]
+    if site:
+        cols[4:4] = ["alt_deg", "az_deg"]
+    table = eph[cols + ["observable"]].copy()
+    table["time_utc"] = table["time_utc"].dt.strftime("%Y-%m-%dT%H:%MZ")
+    table["source"] = "JPL Horizons (https://ssd.jpl.nasa.gov/horizons/)"
+    table["observer"] = "your location, rounded to 0.01°" if site else "Earth's center"
+    st.download_button("Download sky positions (CSV)", table.to_csv(index=False).encode(),
+                       file_name=f"sky_positions_{des.replace(' ', '_')}.csv", mime="text/csv",
+                       help="Every 30 minutes for 3 days either side of the pass: right ascension "
+                            "and declination (degrees, J2000), predicted magnitude, distance from "
+                            "the Sun in the sky, and how fast it moves.")
 

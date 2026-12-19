@@ -196,6 +196,12 @@ def passes_view(view, start, end, today):
         fig.update_layout(height=560, legend=dict(orientation="h", yanchor="top", y=-0.18, title_text=""),
                           margin=dict(t=20, b=10))
         st.plotly_chart(fig, width="stretch")
+        if not sized.empty:
+            big, near_ = sized.loc[sized["size_best_m"].idxmax()], sized.loc[sized["miss_ld"].idxmin()]
+            st.caption(f"Chart summary: {len(sized)} passes with a size. Sizes run from about "
+                       f"{sized['size_best_m'].min():,.0f} m to {big['size_best_m']:,.0f} m ({big['name']}). "
+                       f"The closest is {near_['name']} at {near_['miss_ld']:.2f} times the Moon's distance. "
+                       f"{int((sized['miss_ld'] < 1).sum())} are closer than the Moon.")
 
         measured = df[df["size_measured"]]
         if not measured.empty:
@@ -246,6 +252,10 @@ def passes_view(view, start, end, today):
         fig2.update_layout(height=460, legend=dict(orientation="h", yanchor="top", y=-0.2, title_text=""),
                            margin=dict(t=20, b=10))
         st.plotly_chart(fig2, width="stretch")
+        days_ = df["when"].dt.date.value_counts()
+        st.caption(f"Chart summary: {len(df)} passes from {df['when'].min():%b %d} to "
+                   f"{df['when'].max():%b %d}. The busiest day is {days_.index[0]:%b %d}, with "
+                   f"{days_.iloc[0]} passes.")
 
     # ---- full table --------------------------------------------------------------
     elif view == "table":

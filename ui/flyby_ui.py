@@ -286,10 +286,10 @@ def home_flyby(row):
     try:
         if miss_km < LD_KM:
             zoom = max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
-            path = load_flyby(row["des"], center, 1.6 * zoom / max(speed, 0.5))
+            path = load_flyby(jpl.horizons_id(row["des"]), center, 1.6 * zoom / max(speed, 0.5))
             fig = flyby_animation(path, miss_km, name, extent=zoom, height=480)
         else:
-            path = load_flyby(row["des"], center, half)
+            path = load_flyby(jpl.horizons_id(row["des"]), center, half)
             try:
                 moon = flyby.project(load_moon(center, half), path)
             except Exception:

@@ -289,3 +289,27 @@ def test_safety_line_when_something_is_rated():
     s = pd.DataFrame({"torino_max": [0, 1, 0]})
     assert "1 of the 3 objects" in safety_line(s) and "highest 1 of 10" in safety_line(s)
     assert safety_line(None) is None
+
+
+def test_new_views_render(monkeypatch, tmp_path):
+    for view, expect in (("famous", "Apophis"), ("late", "passed closer than the Moon"),
+                         ("sky", "magnitude"), ("about", "Where the data comes from")):
+        at = run(monkeypatch, tmp_path, params={"v": view})
+        assert not at.exception, (view, at.exception)
+        assert not at.error, view
+        assert expect in text(at) + " ".join(c.value for c in at.caption) + \
+            " ".join(h.value for h in at.subheader), view
+
+
+def test_famous_pass_opens_that_pass(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342", "pass": "2026-12-24"})
+    assert not at.exception
+    assert at.query_params["pass"] == ["2026-12-24"] or at.query_params["pass"] == "2026-12-24"
+    # a pass param for another object is ignored safely, and leaving the object page drops it
+    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342", "pass": "1999-01-01"})
+    assert not at.exception and "Closest approach was" in text(at)
+
+
+def test_sky_positions_download(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342"})
+    assert any("sky positions" in b.label for b in at.get("download_button"))

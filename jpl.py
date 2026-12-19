@@ -73,6 +73,14 @@ def tdb_to_utc(times):
 _KIND = re.compile(r"(?:^|\d|\s)([PCDXIA])/")
 
 
+def horizons_id(des):
+    """The ID Horizons needs. It finds provisional designations like '2026 XC10' as they are,
+    but not a bare asteroid number, so numbered asteroids get JPL's SPK-ID: 20000000 plus the
+    number (Apophis, 99942, is 20099942)."""
+    des = str(des).strip()
+    return str(20_000_000 + int(des)) if des.isdigit() else des
+
+
 def object_kind(full_name):
     m = _KIND.search(str(full_name).strip())
     if not m:

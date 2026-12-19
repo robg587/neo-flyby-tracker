@@ -235,9 +235,10 @@ def warm_jpl_lists(today):
                                                   jpl.fetch_orbit_info)]
 
 
-def open_object(des):
+def open_object(des, pass_day=""):
     st.session_state["view"] = "object"
     st.session_state["obj"] = des
+    st.session_state["pass"] = pass_day      # YYYY-MM-DD, or "" for the default pass
 
 
 def apply_filters(df, use_distance=True):
