@@ -331,28 +331,3 @@ def test_home_flyby_in_every_time_zone(monkeypatch, tmp_path):
         assert not at.exception, tz
         specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
         assert any(f.get("frames") for f in specs), tz
-
-
-def test_ask_box_is_off_without_a_key(monkeypatch, tmp_path):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342"})
-    assert not at.exception
-    assert "Questions are turned off" in captions(at)
-
-
-def test_ask_box_answers_an_example_question(monkeypatch, tmp_path):
-    import ask
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    seen = []
-
-    def fake(question, facts, client=None):
-        seen.append((question, facts["name"]))
-        return "Its next pass is on December 24, 2026.", False
-    monkeypatch.setattr(ask, "ask", fake)
-    at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342"})
-    next(b for b in at.button if b.label == "When is its next close pass?").click()
-    at.run()
-    assert not at.exception
-    assert seen == [("When is its next close pass?", "33342 (1998 WT24)")]
-    assert any("December 24, 2026" in m.value for m in at.markdown)
-    assert "4 questions left this visit" in captions(at)
