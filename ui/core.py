@@ -15,7 +15,7 @@ APP_NAME = "NEO Flyby Tracker"
 APP_URL = "https://neo-flyby-tracker.streamlit.app"
 AUTHOR = "robg587"
 AUTHOR_URL = "https://github.com/robg587"
-REPO_URL = "https://github.com/robg587/nasa-asteroid-tracker"
+REPO_URL = "https://github.com/robg587/neo-flyby-tracker"
 # Okabe and Ito's palette, which stays distinct for the common kinds of color blindness
 HAZARD_COLORS = {"Potentially hazardous": "#D55E00", "Not hazardous": "#0072B2", "Comet": "#999999"}
 MEASURED = "Measured (JPL database)"
