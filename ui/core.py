@@ -340,7 +340,7 @@ PASS_COLUMNS = {
                                                "Estimates can be off by a factor of two either way."),
     "diameter_min_m": st.column_config.NumberColumn("Estimate, min (m)", format="%.0f"),
     "diameter_max_m": st.column_config.NumberColumn("Estimate, max (m)", format="%.0f"),
-    "hazardous": st.column_config.CheckboxColumn("Potentially hazardous", help="A label for asteroids about "
+    "hazardous": st.column_config.TextColumn("Potentially hazardous", help="A label for asteroids about "
                                                  "140 m or larger whose orbits come within 7.5 million km "
                                                  "of Earth's orbit. It is not a prediction of impact."),
     "sentry_status": st.column_config.TextColumn("Impact risk list", help="JPL's Sentry list."),
@@ -357,7 +357,7 @@ PASS_COLUMNS = {
     "found": st.column_config.TextColumn("First seen", help="The earliest observation JPL uses, and how "
                                          "long before or after the pass that was."),
     "data_arc_days": st.column_config.NumberColumn("Observed over (days)", format="localized"),
-    "in_neows": st.column_config.CheckboxColumn("In NASA NeoWs", help="From today's cross-check, "
+    "in_neows": st.column_config.TextColumn("In NASA NeoWs", help="From today's cross-check, "
                                                 "which covers eight weeks around today. Blank outside that window."),
     "jpl_url": st.column_config.LinkColumn("JPL page", display_text="open"),
 }
@@ -367,6 +367,9 @@ def pass_table(df, columns, tz_label, key):
     shown = df[["when"] + columns].copy()
     if "miss_km" in shown:
         shown["miss_km"] = shown["miss_km"].round().astype("Int64")
+    for c in ("hazardous", "in_neows"):    # a check for yes, blank for no, nothing to click
+        if c in shown:
+            shown[c] = shown[c].map(lambda v: "✓" if v is True or v == 1 else "")
     config = {c: PASS_COLUMNS[c] for c in columns if c in PASS_COLUMNS}
     config["when"] = st.column_config.DatetimeColumn(f"Closest approach ({tz_label})", format="YYYY-MM-DD HH:mm")
     st.dataframe(shown, hide_index=True, width="stretch", column_config=config, key=key)
