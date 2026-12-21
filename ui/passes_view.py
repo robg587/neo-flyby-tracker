@@ -145,7 +145,7 @@ def passes_view(view, start, end, today):
     # ---- coming up: the rest -----------------------------------------------------
     if view == "next":
         if not upcoming.empty:
-            look_up_picker(upcoming, "next_pick")
+            look_up_picker(upcoming, "next_pick", "See full details for any asteroid or comet still to pass in these dates")
             with st.expander(f"All {len(upcoming)} passes still to come, as a table"):
                 pass_table(upcoming, ["countdown", "name", "kind", "miss_ld", "miss_km", "size_best_m",
                                       "size_source", "speed_kms", "hazardous", "sentry_status",
@@ -270,6 +270,6 @@ def passes_view(view, start, end, today):
                    tz_label, key="all_table")
         download(df, fetched_at, f"close_approaches_{start}_{end}",
                  "Distances from Earth's center. 3-sigma ranges from JPL. Estimated sizes assume albedo 0.05 to 0.25.")
-        look_up_picker(df, "all_pick")
+        look_up_picker(df, "all_pick", "See full details for any asteroid or comet in this list")
 
     footer(fetched_at)

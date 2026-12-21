@@ -48,12 +48,22 @@ def object_view():
     des = obj["des"]
 
     st.header(obj.get("fullname", des))
-    tags = [kind, (obj.get("orbit_class") or {}).get("name", "")]
+    oclass = obj.get("orbit_class") or {}
+    tags = [kind, oclass.get("name", "")]
     if obj.get("neo"):
         tags.append("Near Earth object")
     if obj.get("pha"):
         tags.append("Potentially hazardous")
     st.caption(" · ".join(t for t in tags if t))
+    notes = [jpl.ORBIT_CLASSES.get(oclass.get("code"), "")]
+    if obj.get("neo"):
+        notes.append("Near Earth object means its closest point to the Sun is within 1.3 AU, where "
+                     "1 AU is Earth's average distance from the Sun, about 150 million km.")
+    if obj.get("pha"):
+        notes.append("Potentially hazardous is a label for asteroids about 140 m or larger whose orbits "
+                     "come within 7.5 million km of Earth's orbit. It is not a prediction of impact.")
+    if any(notes):
+        st.caption(" ".join(n for n in notes if n))
     disc = entry.get("discovery") or {}
     if disc.get("discovery"):
         st.write(disc["discovery"])
@@ -77,10 +87,10 @@ def object_view():
     c[2].metric("Observations used", f"{int(orbit['n_obs_used']):,}" if orbit.get("n_obs_used") else "unknown")
     c[3].metric("Orbit gap (km)",
                 (f"{moid * jpl.AU_KM:,.0f}" if moid * jpl.AU_KM < 1e6 else
-                 f"{moid * jpl.AU_KM / 1e6:.2f}M") if np.isfinite(moid) else "unknown",
+                 f"{moid * jpl.AU_KM / 1e6:.2f} million") if np.isfinite(moid) else "unknown",
                 help="The MOID, or minimum orbit intersection distance: the closest the two orbits "
                      "come to each other. It is not a pass. The two bodies are rarely at that spot at the same "
-                     "time. M means million.")
+                     "time.")
     h = _num(phys.get("H", {}).get("value"))
     d_meas = _num(phys.get("diameter", {}).get("value"))
     if np.isfinite(d_meas):
@@ -91,7 +101,8 @@ def object_view():
                     "assuming the surface reflects 5% to 25% of sunlight.")
     else:
         c[4].metric("Size", "unknown")
-    st.caption(f"Orbit solution {orbit.get('orbit_id', '?')} from {orbit.get('soln_date', '?')}. "
+    st.caption(f"Orbit fit number {orbit.get('orbit_id', '?')}, computed {str(orbit.get('soln_date', '?'))[:10]}. JPL "
+               "refits the orbit as new observations come in, and every number here uses that fit. "
                f"[Open in JPL's Small-Body Database]"
                f"(https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr={des.replace(' ', '%20')})")
 
@@ -101,11 +112,15 @@ def object_view():
             return fmt.format(v) if np.isfinite(v) else ""
         per = _num(elements.get("per"))
         st.dataframe(pd.DataFrame([
-            ("Semi-major axis", el("a", "{:.4f} AU")), ("Eccentricity", el("e", "{:.4f}")),
-            ("Inclination", el("i", "{:.2f}°")), ("Closest to the Sun (perihelion)", el("q", "{:.4f} AU")),
+            ("Average distance from the Sun (semi-major axis)", el("a", "{:.4f} AU")),
+            ("How stretched the orbit is (eccentricity, 0 is a circle)", el("e", "{:.4f}")),
+            ("Tilt to Earth's orbit (inclination)", el("i", "{:.2f}°")), ("Closest to the Sun (perihelion)", el("q", "{:.4f} AU")),
             ("Farthest from the Sun (aphelion)", el("ad", "{:.4f} AU")),
             ("Orbital period", f"{per / 365.25:.2f} years" if np.isfinite(per) else ""),
         ], columns=["Element", "Value"]), hide_index=True)
+        st.caption("1 AU (astronomical unit) is Earth's average distance from the Sun, about 149.6 "
+                   "million km. Earth's own orbit has a semi-major axis of 1 AU and an eccentricity "
+                   "of 0.017.")
 
     # impact risk
     st.subheader("Impact risk")
@@ -158,7 +173,7 @@ def object_view():
         st.warning(f"Could not load this object's close approaches. {e}")
         return
     if hist.empty:
-        st.write("JPL lists no passes within 0.2 AU of Earth between 1900 and 2200.")
+        st.write("JPL lists no passes within 0.2 AU (about 30 million km) of Earth between 1900 and 2200.")
         return
     hist = jpl.build(hist).sort_values("approach_time").reset_index(drop=True)
     hist["when"], tz_label = shown_times(hist["approach_utc"], hist["approach_time"])
@@ -177,7 +192,7 @@ def object_view():
     fig.update_layout(height=380, margin=dict(t=20, b=10))
     st.plotly_chart(fig, width="stretch")
     nearest_ = hist.loc[hist["miss_ld"].idxmin()]
-    st.caption(f"Chart summary: {len(hist)} passes within 0.2 AU between {hist['when'].min():%Y} and "
+    st.caption(f"Chart summary: {len(hist)} passes within 0.2 AU (about 30 million km) between {hist['when'].min():%Y} and "
                f"{hist['when'].max():%Y}. The closest is on {nearest_['when']:%Y-%m-%d}, at "
                f"{nearest_['miss_km']:,.0f} km.")
     st.caption("Bars are JPL's 3-sigma distance range. Predictions get less certain the further "
@@ -248,7 +263,8 @@ def object_view():
             f"**{b['mag']:.1f}** on {b_when:%Y-%m-%d %H:%M} ({tz_label}). **{best['equipment']}** "
             f"It will be {b['elongation_deg']:.0f}° from the Sun in the "
             f"sky, near right ascension {ra_hms(b['ra_deg'])} and declination {b['dec_deg']:+.1f}°, "
-            f"moving {b['rate_arcsec_min']:,.0f} arcseconds per minute"
+            f"moving {b['rate_arcsec_min']:,.0f} arcseconds per minute (a full Moon is about 1,800 "
+            "arcseconds wide)"
             + (f", {b['alt_deg']:.0f}° above your horizon." if site else ".")
             + f" It is observable for about {best['hours']:.0f} hours in this 6 day window.")
         if b["rate_arcsec_min"] > 60:
@@ -265,7 +281,11 @@ def object_view():
     st.caption("Predicted brightness from JPL Horizons. Real asteroids often differ by half a "
                f"magnitude or more. Observable means at least {visibility.MIN_ELONGATION}° from "
                "the Sun in the sky" + (f", {visibility.MIN_ALTITUDE}° above your horizon and the "
-               "Sun down." if site else ". Add your location to check your horizon and darkness."))
+               "Sun down." if site else ". Add your location to check your horizon and darkness.")
+               + " Magnitude measures brightness, and lower numbers are brighter. The faintest "
+               "stars you can see from a dark place are about magnitude 6. Right ascension and "
+               "declination are positions on the sky, like longitude and latitude on Earth. Star "
+               "charts and telescope apps use them.")
 
     # the positions themselves, for planetarium or telescope software
     cols = ["time_utc", "ra_deg", "dec_deg", "mag", "elongation_deg", "rate_arcsec_min", "delta_au"]

@@ -50,7 +50,7 @@ def orbit_figure(el, name, jd, moid_au=None, height=560):
                                hoverinfo="name", line=dict(color="#999999", width=4),
                                marker=dict(size=3, color="#999999")))
     reach = max(np.abs(obj).max(), 1.05)
-    axis = dict(range=[-reach, reach], title_text="AU", showbackground=False, zeroline=False)
+    axis = dict(range=[-reach, reach], title_text="AU from the Sun", showbackground=False, zeroline=False)
     fig.update_layout(height=height, margin=dict(l=0, r=0, t=10, b=0),
                       legend=dict(orientation="h", y=-0.02),
                       scene=dict(xaxis=axis, yaxis=axis, zaxis=dict(axis, range=[-reach / 2, reach / 2]),
@@ -72,7 +72,7 @@ def orbit_section(orbit, name, row):
     st.caption(
         f"Chart summary: {name} goes around the Sun every {period:.2f} years, between "
         f"{el['a'] * (1 - el['e']):.2f} and {el['a'] * (1 + el['e']):.2f} AU from it (Earth stays "
-        f"near 1 AU). Its orbit is tilted {el['i']:.1f}° to Earth's. Drag to turn it. 1 AU is "
-        "about 150 million km. Positions use a simple two-body orbit, good for the shape and "
+        f"near 1 AU). Its orbit is tilted {el['i']:.1f}° to Earth's. Drag to turn it. 1 AU (astronomical unit) is "
+        "Earth's average distance from the Sun, about 150 million km. Positions use a simple two-body orbit, good for the shape and "
         "where the orbits meet but not for exact distances. The close approach and orbit gap "
         "numbers elsewhere on this page are JPL's own.")

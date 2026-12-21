@@ -344,3 +344,24 @@ def test_estimated_sizes_are_shown_as_a_range():
     assert size_words(est) == "roughly 22 to 50 m across, about the size of a blue whale"
     assert size_words({"size_best_m": 432.0, "size_measured": True}).startswith("432 m across")
     assert size_words({"size_best_m": float("nan")}) == ""
+
+
+def test_axis_labels_are_written_out():
+    from ui.core import km_ticks
+    vals, text = km_ticks(2.3e6)
+    assert text == ["0", "1 million", "2 million"]
+    assert km_ticks(1.2e9)[1][-1] == "1 billion"
+    assert all(t[-1] not in "kMG" for t in km_ticks(6.5e7)[1])
+
+
+def test_flyby_times_are_in_words():
+    from ui.flyby_ui import _offset_label
+    assert _offset_label(-6 * 3600) == "6 hours before"
+    assert _offset_label(86400) == "1 day after"
+    assert _offset_label(-40 * 60) == "40 minutes before"
+
+
+def test_every_orbit_class_near_earth_is_explained():
+    import jpl
+    for code in ("IEO", "ATE", "APO", "AMO"):
+        assert jpl.ORBIT_CLASSES[code]

@@ -8,7 +8,7 @@ import flyby
 import jpl
 
 import share_card
-from ui.core import APP_URL, LD_KM, km_text, local_zone, moon_times, shown_times, size_words
+from ui.core import APP_URL, LD_KM, km_text, km_ticks, local_zone, moon_times, shown_times, size_words
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL Horizons for the path past Earth...", max_entries=300)
@@ -40,13 +40,22 @@ def _tick_step(half_span_s):
 
 
 def _offset_label(seconds):
-    sign = "+" if seconds > 0 else "-"
+    """'6 hours before', '2 days after': time from closest approach, in words."""
+    side = "after" if seconds > 0 else "before"
     s = abs(seconds)
-    if s < 3600:
-        return f"{sign}{s / 60:.0f} min"
-    if s < 86400:
-        return f"{sign}{s / 3600:.0f} h"
-    return f"{sign}{s / 86400:.0f} d"
+    n, unit = ((round(s / 60), "minute") if s < 3600 else
+               (round(s / 3600), "hour") if s < 86400 else (round(s / 86400), "day"))
+    return f"{n} {unit}{'' if n == 1 else 's'} {side}"
+
+
+def _km_axes(fig, extent, title):
+    """Plain distance labels ('2 million', '500,000') in place of plotly's k, M and G."""
+    vals, text = km_ticks(extent)
+    ticks = [-v for v in reversed(vals[1:])] + vals     # either side of Earth reads as a distance
+    labels = list(reversed(text[1:])) + text
+    for set_axis in (fig.update_xaxes, fig.update_yaxes):
+        set_axis(range=[-extent, extent], tickvals=ticks, ticktext=labels, title_text=title, zeroline=False)
+    fig.update_yaxes(scaleanchor="x", scaleratio=1)
 
 
 def flyby_figure(path, miss_km, name, extent=None, height=620, lo_km=None, hi_km=None):
@@ -106,9 +115,7 @@ def flyby_figure(path, miss_km, name, extent=None, height=620, lo_km=None, hi_km
                              name="Closest approach", hoverinfo="name"))
     fig.add_annotation(x=path["u"].iloc[i], y=path["v"].iloc[i], text=f"{miss_km:,.0f} km",
                        showarrow=False, xanchor="left", xshift=10, font=dict(size=13))
-    fig.update_xaxes(range=[-extent, extent], title_text="km", tickformat="~s", zeroline=False)
-    fig.update_yaxes(range=[-extent, extent], title_text="km", tickformat="~s", zeroline=False,
-                     scaleanchor="x", scaleratio=1)
+    _km_axes(fig, extent, "km from Earth's center")
     fig.update_layout(height=height, margin=dict(t=20, b=10), legend=dict(orientation="h", y=-0.12),
                       )
     return fig
@@ -162,9 +169,9 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
     def clock(k):
         """Time and distance, as a text trace in the top left so it moves with the frames."""
         t = secs.iloc[k]
-        when = "closest approach" if abs(t) < 60 else _offset_label(t).replace("+", "+ ").replace("-", "- ")
+        when = "closest approach" if abs(t) < 60 else f"{_offset_label(t)} closest approach"
         return go.Scatter(x=[-extent * 0.97], y=[extent * 0.97], mode="text", textposition="bottom right",
-                          text=[f"<b>{clock_times.iloc[k]:%Y-%m-%d %H:%M} {clock_zone}</b> ({when})<br>"
+                          text=[f"<b>{clock_times.iloc[k]:%Y-%m-%d %H:%M} {clock_zone}</b><br>{when.capitalize()}<br>"
                                 f"{path['dist_km'].iloc[k]:,.0f} km from Earth's center"],
                           textfont=dict(size=13), showlegend=False, hoverinfo="skip")
 
@@ -193,9 +200,7 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
                                                        mode="immediate")]) for k in idx])],
         height=height, margin=dict(t=20, b=150),
         legend=dict(orientation="h", y=-0.24), uirevision="flyby")
-    fig.update_xaxes(range=[-extent, extent], title_text=None, tickformat="~s", zeroline=False)
-    fig.update_yaxes(range=[-extent, extent], title_text=None, tickformat="~s", zeroline=False,
-                     scaleanchor="x", scaleratio=1)
+    _km_axes(fig, extent, "km from Earth's center")
     return fig
 
 

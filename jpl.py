@@ -88,6 +88,30 @@ def object_kind(full_name):
     return {"A": "Asteroid", "I": "Interstellar object"}.get(m.group(1), "Comet")
 
 
+# JPL's orbit classes, in plain words. Keyed by JPL's class code.
+ORBIT_CLASSES = {
+    "IEO": "Atira orbit. It stays entirely inside Earth's orbit.",
+    "ATE": "Aten orbit. It crosses Earth's orbit but spends most of its time inside it, closer to the Sun.",
+    "APO": "Apollo orbit. It crosses Earth's orbit but spends most of its time outside it.",
+    "AMO": "Amor orbit. It comes near Earth's orbit from outside without crossing it.",
+    "MCA": "Mars-crossing orbit. It crosses the orbit of Mars.",
+    "IMB": "Inner main belt. It orbits in the inner part of the asteroid belt, between Mars and Jupiter.",
+    "MBA": "Main belt. It orbits in the asteroid belt, between Mars and Jupiter.",
+    "OMB": "Outer main belt. It orbits in the outer part of the asteroid belt, between Mars and Jupiter.",
+    "TJN": "Jupiter Trojan. It shares Jupiter's orbit around the Sun.",
+    "CEN": "Centaur. It orbits among the giant planets.",
+    "TNO": "Trans-Neptunian object. It orbits beyond Neptune.",
+    "JFc": "Jupiter-family comet. A comet that goes around the Sun in less than 20 years.",
+    "JFC": "Jupiter-family comet. A comet that goes around the Sun in less than 20 years.",
+    "HTC": "Halley-type comet. A comet that goes around the Sun in 20 to 200 years.",
+    "ETc": "Encke-type comet. A short-period comet whose orbit stays inside Jupiter's.",
+    "CTc": "Chiron-type comet. A comet whose orbit lies mostly beyond Jupiter.",
+    "COM": "Comet on a long orbit, more than 200 years around the Sun.",
+    "PAR": "Parabolic orbit. It is on its way out of the solar system, or very nearly.",
+    "HYP": "Hyperbolic orbit. It is not bound to the Sun and will leave the solar system.",
+}
+
+
 # JPL's orbit condition code, 0 to 9. It measures how uncertain the orbit is along its path.
 ORBIT_QUALITY = {0: "excellent", 1: "excellent", 2: "very good", 3: "good", 4: "fair",
                  5: "fair", 6: "poor", 7: "poor", 8: "very poor", 9: "very poor"}

@@ -165,6 +165,30 @@ def km_text(km):
     return f"{km:,.0f} km" if km < 1e6 else f"{km / 1e6:.2f} million km"
 
 
+def km_ticks(top, most=4):
+    """Round tick values from 0 up to top, at most `most` above 0, written out in words so
+    nobody has to know that M means million or G billion."""
+    step = 1.0
+    while top / step > most:
+        for f in (2, 2.5, 2):
+            step *= f
+            if top / step <= most:
+                break
+    while top / step < 2 and step > 1:
+        step /= 10
+    vals = [k * step for k in range(int(top // step) + 1)]
+
+    def words(v):
+        if v == 0:
+            return "0"
+        if v >= 1e9:
+            return f"{v / 1e9:g} billion"
+        if v >= 1e6:
+            return f"{v / 1e6:g} million"
+        return f"{v:,.0f}"
+    return vals, [words(v) for v in vals]
+
+
 def size_words(row):
     """The size as honestly as the data allows: a measured size as one number, an estimate from
     brightness as its range, then a familiar thing of about the middle size. Empty for comets
@@ -284,9 +308,13 @@ def decorate(df):
 
 
 PASS_COLUMNS = {
-    "name": "Name",
-    "kind": "Type",
-    "countdown": "When",
+    "name": st.column_config.TextColumn("Name", help="JPL's name. A number in front, like 99942, means "
+                                        "the orbit is known well enough to be numbered. Otherwise it is "
+                                        "the provisional name, the year it was found plus letters."),
+    "kind": st.column_config.TextColumn("Type", help="Asteroid, Comet or Interstellar object, as JPL "
+                                        "classes it. Nearly every pass is an asteroid. Comets rarely come "
+                                        "this close to Earth, and only a few interstellar objects are known."),
+    "countdown": st.column_config.TextColumn("When", help="How long until closest approach."),
     "time_sigma": st.column_config.TextColumn("Timing uncertainty", help="JPL's 3-sigma range for the "
                                               "time of closest approach."),
     "miss_ld": st.column_config.NumberColumn("Distance (× Moon's)", format="%.3f",
@@ -296,17 +324,25 @@ PASS_COLUMNS = {
                                                  help="JPL's 3-sigma low end."),
     "miss_max_ld": st.column_config.NumberColumn("Or as far as (× Moon's)", format="%.3f",
                                                  help="JPL's 3-sigma high end."),
-    "miss_km": st.column_config.NumberColumn("Distance (km)", format="localized"),
+    "miss_km": st.column_config.NumberColumn("Distance (km)", format="localized",
+                                             help="At closest approach, from the center of Earth "
+                                                  "(or the Moon, in the Moon view). Earth's radius is 6,371 km."),
     "speed_kms": st.column_config.NumberColumn("Speed (km/s)", format="%.1f",
                                                help="Relative to Earth at closest approach."),
     "speed_inf_kms": st.column_config.NumberColumn("Speed without Earth's pull (km/s)", format="%.1f",
                                                    help="v-infinity: the speed it would have if "
                                                         "Earth's gravity didn't speed it up."),
-    "size_best_m": st.column_config.NumberColumn("Diameter (m)", format="%.0f"),
-    "size_source": "Size source",
+    "size_best_m": st.column_config.NumberColumn("Diameter (m)", format="%.0f",
+                                                 help="Width in meters. A measured size if JPL has one. "
+                                                      "Otherwise the middle of the estimate from brightness."),
+    "size_source": st.column_config.TextColumn("Size source", help="Measured (by radar, infrared or "
+                                               "similar, from JPL's database) or estimated from brightness. "
+                                               "Estimates can be off by a factor of two either way."),
     "diameter_min_m": st.column_config.NumberColumn("Estimate, min (m)", format="%.0f"),
     "diameter_max_m": st.column_config.NumberColumn("Estimate, max (m)", format="%.0f"),
-    "hazardous": st.column_config.CheckboxColumn("Potentially hazardous"),
+    "hazardous": st.column_config.CheckboxColumn("Potentially hazardous", help="A label for asteroids about "
+                                                 "140 m or larger whose orbits come within 7.5 million km "
+                                                 "of Earth's orbit. It is not a prediction of impact."),
     "sentry_status": st.column_config.TextColumn("Impact risk list", help="JPL's Sentry list."),
     "impact_odds": st.column_config.TextColumn("Impact odds", help="Sentry's combined odds over "
                                                "all possible dates in the next 100 or so years."),
@@ -315,8 +351,11 @@ PASS_COLUMNS = {
     "torino_max": st.column_config.NumberColumn("Torino", format="%d", help="0 to 10. 0 means no hazard."),
     "palermo_cum": st.column_config.NumberColumn("Palermo", format="%.2f", help="Risk compared with "
                                                  "the normal background. Below -2 means no likely consequences."),
-    "orbit_quality": st.column_config.TextColumn("Orbit quality (0 best, 9 worst)"),
-    "found": "First seen",
+    "orbit_quality": st.column_config.TextColumn("Orbit quality (0 best, 9 worst)", help="JPL's condition "
+                                                 "code. It mostly reflects how long and how often the "
+                                                 "object has been observed."),
+    "found": st.column_config.TextColumn("First seen", help="The earliest observation JPL uses, and how "
+                                         "long before or after the pass that was."),
     "data_arc_days": st.column_config.NumberColumn("Observed over (days)", format="localized"),
     "in_neows": st.column_config.CheckboxColumn("In NASA NeoWs", help="From today's cross-check, "
                                                 "which covers eight weeks around today. Blank outside that window."),
@@ -344,13 +383,16 @@ def download(df, fetched_at, file_stem, note):
                             "so the numbers can be traced and cited.")
 
 
-def look_up_picker(df, key):
+def look_up_picker(df, key, label):
+    """A list of the objects in df, and a button that opens the chosen one's own page."""
     names = df.drop_duplicates("des")
     if names.empty:
         return
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-    pick = c1.selectbox("Look up one of these", names["des"], key=key,
-                        format_func=dict(zip(names["des"], names["name"])).get)
+    pick = c1.selectbox(label, names["des"], key=key,
+                        format_func=dict(zip(names["des"], names["name"])).get,
+                        help="Opens that object's own page, with its size, orbit, every known "
+                             "pass from 1900 to 2200, and where to find it in the sky.")
     c2.button("Open", key=f"{key}_go", on_click=open_object, args=(pick,), width="stretch")
 
 

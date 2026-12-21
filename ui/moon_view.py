@@ -7,7 +7,7 @@ import jpl
 
 from ui.core import (
     HAZARD_COLORS, apply_filters, decorate, download, footer, load_albedo, load_hazardous,
-    load_orbit_info, load_passes, look_up_picker, optional, pass_table
+    km_ticks, load_orbit_info, load_passes, look_up_picker, optional, pass_table
 )
 
 
@@ -41,7 +41,9 @@ def moon_view(start, end):
                      labels={"when": f"Closest approach to the Moon ({df.attrs['tz_label']})",
                              "miss_km": "Distance from the Moon's center (km)", "hazard_label": "",
                              "size_best_m": "Diameter (m)", "speed_kms": "Speed (km/s)"})
-    fig.update_yaxes(range=[0, jpl.MOON_MAX_DIST_AU * jpl.AU_KM * 1.05])   # 0 to the 0.01 AU JPL keeps
+    top = jpl.MOON_MAX_DIST_AU * jpl.AU_KM * 1.05      # 0 to the 0.01 AU JPL keeps
+    vals, text = km_ticks(top)
+    fig.update_yaxes(range=[0, top], tickvals=vals, ticktext=text)
     fig.update_layout(height=420, margin=dict(t=20, b=10), legend=dict(orientation="h", y=-0.2, title_text=""))
     st.plotly_chart(fig, width="stretch")
     st.caption(f"Chart summary: {len(df)} passes near the Moon. The closest is {closest['name']} at "
@@ -50,6 +52,6 @@ def moon_view(start, end):
                     "hazardous", "orbit_quality", "found", "jpl_url"], df.attrs["tz_label"], key="moon_table")
     download(df, fetched_at, f"moon_passes_{start}_{end}",
              "Distances are from the Moon's center. miss_ld uses 384,400 km only as a scale.")
-    look_up_picker(df, "moon_pick")
+    look_up_picker(df, "moon_pick", "See full details for any asteroid or comet in this list")
     footer(fetched_at)
 

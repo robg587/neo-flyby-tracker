@@ -94,5 +94,6 @@ def sky_view(today):
         "JPL Horizons. Brightness is the predicted peak while the asteroid is at least "
         f"{visibility.MIN_ELONGATION}° from the Sun in the sky, seen from Earth in general. Open one "
         "for where to look from your own location. Real asteroids often differ from predictions "
-        "by half a magnitude or more. Lower magnitude means brighter. "
+        "by half a magnitude or more. Lower magnitude means brighter. The faintest stars you can "
+        "see from a dark place are about magnitude 6. "
         f"Data retrieved {fetched_at:%Y-%m-%d %H:%M} UTC.")

@@ -91,7 +91,8 @@ with st.sidebar:
             "image found later in archives, so it may come before the official discovery.\n\n"
             "**Uncertainty.** Ranges shown are JPL's 3-sigma values.\n\n"
             "**Time.** JPL computes in TDB, which runs 69.2 seconds ahead of UTC. This app "
-            "converts to your local time or UTC unless you pick TDB."
+            "converts to your local time or UTC unless you pick TDB.\n\n"
+            "Every term and unit is listed under **Terms and units** on the About page."
         )
     st.caption("The page address keeps your view and filters, so you can copy it to share.")
 

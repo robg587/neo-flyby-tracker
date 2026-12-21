@@ -1,7 +1,77 @@
 """About: who built it, where the data comes from, today's check against NeoWs, privacy."""
 import streamlit as st
 
+import visibility
+
 from ui.core import AUTHOR, AUTHOR_URL, REPO_URL, load_daily_check
+
+
+TERMS = """
+**Asteroid, comet, interstellar object.** The Type column. An asteroid is a rocky or metal body
+with no visible tail. A comet is an icy body that grows a cloud and tail near the Sun. An
+interstellar object came from outside the solar system. The app takes the type from JPL's name for
+the object. Almost every close pass is an asteroid, because comets rarely come this near Earth.
+
+**Names.** A number in front, like 99942 Apophis, means the orbit is known well enough for the
+object to be numbered, and some are also given a name. A name like 2026 YO1 is provisional. It is
+the year of discovery, a letter for the half-month (Y is December 16 to 31), and a letter and
+number that count the order of discovery within that half-month.
+
+**Distances.** Distances are measured from the center of Earth, or from the center of the Moon in
+the Moon view. Earth's radius is 6,371 km. **km** is kilometers and **m** is meters.
+
+**Moon's distance (LD, lunar distance).** 384,400 km, the Moon's average distance from Earth.
+"2 times the Moon's distance" means 768,800 km.
+
+**AU (astronomical unit).** Earth's average distance from the Sun, about 149.6 million km. 0.2 AU
+is about 30 million km, the farthest pass this app lists.
+
+**Geostationary satellites.** The ring on the flyby chart where weather and TV satellites orbit,
+35,786 km above the surface (42,164 km from Earth's center).
+
+**Speed (km/s).** Kilometers per second, relative to Earth at closest approach.
+
+**Diameter.** Width in meters. A few objects have measured sizes. The rest are estimated from
+brightness, which also depends on how much sunlight the surface reflects (its albedo). So the app
+gives a range, from a bright surface (smaller) to a dark one (larger).
+
+**H (absolute magnitude).** How bright an object would be at a standard distance from the Sun and
+Earth. JPL uses it to estimate size. Lower H means bigger.
+
+**Magnitude.** How bright something looks in the sky. Lower numbers are brighter. The faintest stars
+you can see from a dark place are about magnitude 6.
+
+**Right ascension and declination.** Positions on the sky, like longitude and latitude on Earth.
+Star charts and telescope apps use them. **Arcseconds** measure small angles on the sky. A full Moon
+is about 1,800 arcseconds wide. **Degrees (°)** measure larger ones.
+
+**Observable.** At least {elong}° from the Sun in the sky. With your location given, also at least
+{alt}° above your horizon while the Sun is down.
+
+**3-sigma range.** JPL's uncertainty range. The true value falls inside it about 99.7% of the time.
+
+**Orbit quality.** JPL's condition code, from 0 (orbit very well known) to 9 (barely known).
+
+**Orbit gap (MOID).** The closest the object's orbit comes to Earth's orbit. It is not a pass.
+The two are rarely at that spot at the same time.
+
+**Orbit classes.** Atira orbits stay inside Earth's orbit. Aten orbits cross Earth's orbit but stay
+mostly inside it. Apollo orbits cross Earth's orbit but stay mostly outside it. Amor orbits come near
+Earth's orbit from outside without crossing it.
+
+**Near Earth object.** An asteroid or comet whose closest point to the Sun is within 1.3 AU.
+
+**Potentially hazardous.** A label for asteroids about 140 m or larger whose orbits come within 7.5
+million km of Earth's orbit. It is not a prediction of impact.
+
+**Sentry, Torino and Palermo.** Sentry is JPL's system that checks for possible impacts over the
+next 100 or so years. The Torino scale rates them from 0 (no hazard) to 10. The Palermo scale
+compares the risk with the normal background rate. Below -2 means no likely consequences.
+
+**Times.** Shown in your local time unless you pick UTC (world standard time) or TDB. TDB is the
+time scale JPL computes in, 69.2 seconds ahead of UTC. On the flyby chart, "6 hours before" means 6
+hours before closest approach.
+""".format(elong=visibility.MIN_ELONGATION, alt=visibility.MIN_ALTITUDE)
 
 
 def about_view(today):
@@ -60,6 +130,9 @@ def about_view(today):
         if report["neows_not_in_jpl"] == 0:
             lines.append("Every NeoWs pass inside 0.2 AU was found in JPL's list.")
         st.write(" ".join(lines))
+
+    st.subheader("Terms and units")
+    st.markdown(TERMS)
 
     st.subheader("Privacy")
     st.markdown(
