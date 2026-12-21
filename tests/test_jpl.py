@@ -308,8 +308,9 @@ def test_likely_effect(size, effect):
     assert effect in jpl.likely_effect(size)
 
 
-@pytest.mark.parametrize("size,text", [(2, "a car"), (10, "a bus"), (30, "blue whale"), (62, "jumbo jet"),
-                                       (100, "football field"), (432, "skyscraper"), (1750, "1.8 km")])
+@pytest.mark.parametrize("size,text", [(2, "a car"), (10, "a bus"), (30, "blue whale"), (43, "Statue of Liberty"),
+                                       (62, "jumbo jet"), (100, "football field"), (340, "Eiffel Tower"),
+                                       (432, "Empire State Building"), (1750, "1.8 km"), (0, ""), (float("nan"), "")])
 def test_size_comparison(size, text):
     assert text in jpl.size_comparison(size)
 

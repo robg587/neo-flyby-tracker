@@ -12,7 +12,7 @@ from ui.core import (
     ESTIMATED, HAZARD_COLORS, MEASURED, apply_filters, decorate, download, footer, km_text,
     load_albedo, load_daily_check, load_hazardous, load_orbit_info, load_passes, load_removed,
     load_sentry, look_up_picker, moon_times, open_object, optional, pass_table, safety_line,
-    warm_jpl_lists
+    size_words, warm_jpl_lists
 )
 from ui.flyby_ui import home_flyby
 
@@ -57,7 +57,7 @@ def passes_view(view, start, end, today):
     # ---- the one line answer --------------------------------------------------
     def describe(row):
         dist = moon_times(row["miss_ld"])
-        size = (f", {jpl.size_comparison(row['size_best_m'])}" if np.isfinite(row["size_best_m"]) else "")
+        size = f", {size_words(row)}" if size_words(row) else ""
         return f"**{row['name']}** {row['countdown']}, {dist}{size}"
 
 
@@ -73,7 +73,9 @@ def passes_view(view, start, end, today):
             first, second = st.columns([1, 1], gap="large")
             with first:   # the flyby first, so phones show it near the top
                 nearest = upcoming.loc[upcoming["miss_ld"].idxmin()]
-                st.subheader("Closest still to come")
+                # the closest within the dates picked, which the heading says, since a closer pass
+                # can fall just after them
+                st.subheader(f"Closest still to come by {end:%b} {end.day}")
                 st.markdown(describe(nearest) + ".")
                 home_flyby(nearest)
                 st.button(f"Open {nearest['name']}", key="home_open", on_click=open_object,
@@ -82,8 +84,7 @@ def passes_view(view, start, end, today):
                 st.subheader("Coming up next")
                 st.caption(f"Soonest first. Times are {tz_label}.")
                 for _, r in upcoming.head(6).iterrows():
-                    size = (f"about {r['size_best_m']:,.0f} m, {jpl.size_comparison(r['size_best_m']).replace('about ', '')}"
-                            if np.isfinite(r["size_best_m"]) else r["kind"].lower())
+                    size = size_words(r) or r["kind"].lower()
                     flags = (" · potentially hazardous" if r["hazardous"] else "") + \
                             (" · on the impact risk list" if r["on_sentry_list"] else "")
                     st.markdown(f"**{r['countdown']}** · {r['when']:%b %d, %H:%M} · **{r['name']}**  \n"

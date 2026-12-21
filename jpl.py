@@ -116,16 +116,31 @@ def likely_effect(size_m):
     return "could have global effects"
 
 
+# Familiar things, by their longest dimension in metres. Asteroids are rough lumps, so "the
+# size of" compares the asteroid's width with each thing's length or height.
+SIZE_REFERENCES = (
+    (4.5, "a car"),
+    (12, "a bus"),
+    (24, "a tennis court"),
+    (30, "a blue whale"),
+    (46, "the Statue of Liberty"),
+    (70, "a jumbo jet"),
+    (110, "a football field"),
+    (169, "the Washington Monument"),
+    (330, "the Eiffel Tower"),
+    (443, "the Empire State Building"),
+)
+
+
 def size_comparison(size_m):
-    """A familiar thing of about the same size."""
-    if size_m is None or not np.isfinite(size_m):
+    """A familiar thing of about the same size: the nearest one on a log scale, so the match
+    is within about 30% in the range covered. Bigger than about 600 m is given in km."""
+    if size_m is None or not np.isfinite(size_m) or size_m <= 0:
         return ""
-    # car ~4 m, bus ~12 m, blue whale ~30 m, jumbo jet ~70 m, football field ~110 m, tall skyscraper ~400 m
-    for limit, thing in ((7, "a car"), (20, "a bus"), (45, "a blue whale"), (85, "a jumbo jet"),
-                         (180, "a football field"), (650, "a skyscraper")):
-        if size_m < limit:
-            return f"about the size of {thing}"
-    return f"about {size_m / 1000:.1f} km across"
+    if size_m >= 600:
+        return f"about {size_m / 1000:.1f} km across"
+    ref, thing = min(SIZE_REFERENCES, key=lambda r: abs(np.log(size_m / r[0])))
+    return f"about the size of {thing}"
 
 
 def found_label(days):

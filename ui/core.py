@@ -165,6 +165,22 @@ def km_text(km):
     return f"{km:,.0f} km" if km < 1e6 else f"{km / 1e6:.2f} million km"
 
 
+def size_words(row):
+    """The size as honestly as the data allows: a measured size as one number, an estimate from
+    brightness as its range, then a familiar thing of about the middle size. Empty for comets
+    and objects with no size."""
+    best = _num(row.get("size_best_m"))
+    if not np.isfinite(best):
+        return ""
+    like = jpl.size_comparison(best)
+    if bool(row.get("size_measured")):
+        return f"{best:,.0f} m across, {like}"
+    lo, hi = _num(row.get("diameter_min_m")), _num(row.get("diameter_max_m"))
+    if np.isfinite(lo) and np.isfinite(hi):
+        return f"roughly {lo:,.0f} to {hi:,.0f} m across, {like}"
+    return like
+
+
 def moon_times(ld):
     """'closer than the Moon', or '6.2 times the Moon's distance'."""
     if ld < 1:

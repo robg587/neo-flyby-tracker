@@ -112,12 +112,15 @@ if view in DATED_VIEWS:
         d2.caption("Your browser didn't share a time zone, so times are in UTC.")
 ok_dates = isinstance(picked, (tuple, list)) and len(picked) == 2
 days = (picked[1] - picked[0]).days + 1 if ok_dates else 0
+# the default week isn't written into the address, so a saved or shared link always opens on
+# the current week rather than the week it was copied
+custom_dates = ok_dates and view in DATED_VIEWS and tuple(picked) != (today, today + timedelta(days=6))
 
 # keep the address in step with the settings
 st.query_params.from_dict({k: v for k, v in {
     "v": st.session_state["view"],
-    "from": picked[0].isoformat() if ok_dates and view in DATED_VIEWS else None,
-    "to": picked[1].isoformat() if ok_dates and view in DATED_VIEWS else None,
+    "from": picked[0].isoformat() if custom_dates else None,
+    "to": picked[1].isoformat() if custom_dates else None,
     "tz": st.session_state["tz"] if st.session_state["tz"] != default_tz else None,
     "haz": "1" if st.session_state["haz"] else None,
     "sentry": "1" if st.session_state["sentry"] else None,

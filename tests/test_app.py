@@ -166,7 +166,11 @@ def test_settings_are_written_to_the_page_address(monkeypatch, tmp_path):
     at.selectbox(key="tz").set_value("tdb").run()
     qp = {k: (v[0] if isinstance(v, list) else v) for k, v in at.query_params.items()}
     assert qp["v"] == "table" and qp["haz"] == "1" and qp["tz"] == "tdb"
-    assert "from" in qp and "to" in qp
+    # the default week stays out of the address, so a shared link opens on the current week
+    assert "from" not in qp and "to" not in qp
+    at = run(monkeypatch, tmp_path, params={"v": "table", "from": "2026-12-01", "to": "2026-12-31"})
+    qp = {k: (v[0] if isinstance(v, list) else v) for k, v in at.query_params.items()}
+    assert qp["from"] == "2026-12-01" and qp["to"] == "2026-12-31"
 
 
 def test_time_zone_choice_changes_the_column(monkeypatch, tmp_path):
@@ -260,7 +264,8 @@ def test_first_screen_gives_one_line_answer(monkeypatch, tmp_path):
     heads = " ".join(m.value for m in at.markdown if m.value.startswith("### "))
     # only 33342 is still to come in the fake data
     assert "Next up: **33342 (1998 WT24)** in " in heads
-    assert "39 times the Moon's distance" in heads and "skyscraper" in heads
+    assert "39 times the Moon's distance" in heads
+    assert "432 m across, about the size of the Empire State Building" in heads   # measured, so one number
 
 
 def test_impact_odds_come_with_context(monkeypatch, tmp_path):
@@ -331,3 +336,11 @@ def test_home_flyby_in_every_time_zone(monkeypatch, tmp_path):
         assert not at.exception, tz
         specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
         assert any(f.get("frames") for f in specs), tz
+
+
+def test_estimated_sizes_are_shown_as_a_range():
+    from ui.core import size_words
+    est = {"size_best_m": 33.0, "size_measured": False, "diameter_min_m": 22.0, "diameter_max_m": 50.0}
+    assert size_words(est) == "roughly 22 to 50 m across, about the size of a blue whale"
+    assert size_words({"size_best_m": 432.0, "size_measured": True}).startswith("432 m across")
+    assert size_words({"size_best_m": float("nan")}) == ""

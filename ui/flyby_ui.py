@@ -1,6 +1,5 @@
 """The flyby: the path past Earth drawn flat in its own plane, and the animation."""
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -9,7 +8,7 @@ import flyby
 import jpl
 
 import share_card
-from ui.core import APP_URL, LD_KM, km_text, local_zone, moon_times, shown_times
+from ui.core import APP_URL, LD_KM, km_text, local_zone, moon_times, shown_times, size_words
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Asking JPL Horizons for the path past Earth...", max_entries=300)
@@ -298,13 +297,22 @@ def _home_figure(des, center, miss_km, speed, name, tz_key):
     if miss_km < LD_KM:
         zoom = max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
         path = load_flyby(jpl.horizons_id(des), center, 1.6 * zoom / max(speed, 0.5))
-        return flyby_animation(path, miss_km, name, extent=zoom, height=480), path
+        return _locked(flyby_animation(path, miss_km, name, extent=zoom, height=480)), path
     path = load_flyby(jpl.horizons_id(des), center, half)
     try:
         moon = flyby.project(load_moon(center, half), path)
     except Exception:
         moon = None
-    return flyby_animation(path, miss_km, name, moon=moon, height=480), path
+    return _locked(flyby_animation(path, miss_km, name, moon=moon, height=480)), path
+
+
+def _locked(fig):
+    """No zoom or pan on the home page: a stray drag there zoomed into empty space and lost Earth.
+    The object page keeps zoom for a closer look."""
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
+    fig.update_layout(dragmode=False)
+    return fig
 
 
 def home_flyby(row):
@@ -319,9 +327,16 @@ def home_flyby(row):
         return
     st.plotly_chart(fig, width="stretch", key="home_flyby")
     share_image_button(row, path, key="share_home")
-    st.caption("Press Play. Earth is at the center, to scale"
+    if miss_km >= LD_KM:
+        why = (" This far out, Earth's pull barely bends the path, so it looks almost straight. "
+               "The slight curve comes mostly from Earth and the asteroid both moving around the Sun.")
+    else:
+        bend = flyby.bend_degrees(path)
+        why = (f" Earth's gravity bends its path by about {bend:.0f}° as it goes by." if bend >= 1 else
+               " It moves too fast for Earth's gravity to bend its path much.")
+    st.caption("Press Play. You're looking down on the path, with Earth at the center, to scale"
                + (", and the gray dot is the Moon" if miss_km >= LD_KM else "")
-               + ". The path is predicted from JPL's current orbit.")
+               + ". The path is predicted from JPL's current orbit." + why)
 
 
 @st.cache_data(max_entries=64, ttl=3600, show_spinner=False)
@@ -337,9 +352,9 @@ def share_image_button(row, path, key):
     lines = [f"{row['approach_utc']:%b %d, %Y at %H:%M} UTC.",
              f"{moon_times(row['miss_ld'])[0].upper()}{moon_times(row['miss_ld'])[1:]}, "
              f"{km_text(row['miss_km'])} from Earth's center."]
-    size = row.get("size_best_m")
-    if size is not None and np.isfinite(size):
-        lines.append(f"About {size:,.0f} m wide, {jpl.size_comparison(size).replace('about ', '')}.")
+    words = size_words(row)
+    if words:
+        lines.append(words[0].upper() + words[1:] + ".")
     png = _card(f"{name} {'passes' if future else 'passed'} Earth", tuple(lines),
                 f"{APP_URL.replace('https://', '')} · Data: NASA/JPL",
                 tuple(path["u"]) if path is not None else None,
