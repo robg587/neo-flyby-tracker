@@ -86,8 +86,9 @@ def alerts_button(key):
     with st.popover("Get alerts", icon=":material/notifications:"):
         st.markdown("**Hear about close passes without checking back.**")
         st.caption("You get each pass closer than the Moon, and each asteroid 100 m or wider passing "
-                   "within 10 times the Moon's distance, over the next 60 days. Passes found late are "
-                   "added the day JPL lists them. Updated once a day. Nothing in it is a threat.")
+                   "within 10 times the Moon's distance, over the next 60 days. When one gets bright "
+                   "enough to see with a small telescope or better, you get the days to look. Passes "
+                   "found late are added the day JPL lists them. Updated once a day. Nothing in it is a threat.")
         st.link_button("Apple Calendar or Outlook", FEED, icon=":material/calendar_month:", width="stretch")
         st.link_button("Google Calendar", GOOGLE_SUBSCRIBE, icon=":material/event:", width="stretch")
         st.link_button("RSS feed reader", RSS, icon=":material/rss_feed:", width="stretch")

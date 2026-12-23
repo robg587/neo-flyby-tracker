@@ -1,4 +1,4 @@
-"""Late discoveries: how many of the year's closest passes were spotted only after they went by."""
+"""How many of the year's closest passes were spotted only after they went by."""
 from datetime import timedelta
 
 import numpy as np
@@ -27,9 +27,9 @@ def bucket(days):
     return BUCKETS[4]
 
 
-def late_view(today):
+def late_section(today):
+    """On the "Are we safe?" page: how many of the year's closest passes were found late."""
     start, end = today - timedelta(days=365), today - timedelta(days=1)
-    st.subheader("Late discoveries")
     try:
         cad, fetched_at = load_passes(start, end)
     except Exception as e:
@@ -48,8 +48,8 @@ def late_view(today):
     n, after, same = len(df), int(counts[BUCKETS[0]]), int(counts[BUCKETS[1]])
     week = int(counts[BUCKETS[2]])
     st.markdown(
-        f"### {after} of the {n} asteroids that passed closer than the Moon in the last year "
-        f"were first seen after they had already gone by.")
+        f"**{after} of the {n} asteroids that passed closer than the Moon in the last year "
+        f"were first seen after they had already gone by.**")
     st.write(
         f"Another {same} were first seen the same day, and {week} less than a week ahead. Only "
         f"{n - after - same - week} were known more than a week before. Most of these are small, "
@@ -72,6 +72,6 @@ def late_view(today):
     df["when"], tz_label = shown_times(df["approach_utc"], df["approach_time"])
     late = df[df["found_days_before"] < 0].sort_values("approach_utc", ascending=False)
     if not late.empty:
-        st.markdown("**The ones spotted after they passed, most recent first**")
-        pass_table(late, ["name", "miss_ld", "miss_km", "size_best_m", "found"], tz_label, key="late_table")
+        with st.expander("The ones spotted after they passed, most recent first"):
+            pass_table(late, ["name", "miss_ld", "miss_km", "size_best_m", "found"], tz_label, key="late_table")
     st.caption(f"Data retrieved {fetched_at:%Y-%m-%d %H:%M} UTC from JPL.")

@@ -33,7 +33,7 @@ def run(monkeypatch, tmp_path, down=(), clear=True, params=None, **toggles):
         st.cache_data.clear()
     monkeypatch.setattr(jpl, "CACHE_DIR", tmp_path / "_".join(sorted(down)))
     sources = {"fetch_close_approaches": "cad", "fetch_sentry": "sentry",
-               "fetch_sentry_removed": "removed", "fetch_hazardous": "pha", "fetch_albedo": "albedo",
+               "fetch_sentry_removed": "removed", "fetch_albedo": "albedo",
                "fetch_orbit_info": "orbit", "lookup_object": "object", "fetch_sentry_object": "sentry"}
     for fn, key in sources.items():
         session = JplSession(fail=key in down)
@@ -100,12 +100,13 @@ def test_no_fallback_when_jpl_close_approaches_are_down(monkeypatch, tmp_path):
     assert not at.metric
 
 
-@pytest.mark.parametrize("source,label", [("sentry", "impact risk count is unknown"),
-                                          ("pha", "potentially hazardous count is unknown")])
-def test_optional_jpl_source_down_shows_unknown(monkeypatch, tmp_path, source, label):
+# the hazardous list comes from the orbit info query, so that one source going down warns about both
+@pytest.mark.parametrize("source,label,warnings", [("sentry", "impact risk count is unknown", 1),
+                                                   ("orbit", "potentially hazardous count is unknown", 2)])
+def test_optional_jpl_source_down_shows_unknown(monkeypatch, tmp_path, source, label, warnings):
     at = run(monkeypatch, tmp_path, down=(source,))
     assert not at.exception
-    assert len(at.warning) == 1
+    assert len(at.warning) == warnings
     assert label in captions(at)
     assert metrics(at)["Passes"] == "3"
 
@@ -298,8 +299,8 @@ def test_safety_line_when_something_is_rated():
 
 
 def test_new_views_render(monkeypatch, tmp_path):
-    for view, expect in (("famous", "Apophis"), ("late", "passed closer than the Moon"),
-                         ("sky", "magnitude"), ("about", "Where the data comes from")):
+    for view, expect in (("famous", "Apophis"), ("safe", "passed closer than the Moon"),
+                         ("about", "Where the data comes from")):
         at = run(monkeypatch, tmp_path, params={"v": view})
         assert not at.exception, (view, at.exception)
         assert not at.error, view
@@ -385,9 +386,18 @@ def test_home_extent_frames_the_pass():
 
 def test_menu_names_and_old_links(monkeypatch, tmp_path):
     from ui.core import VIEW_HELP, VIEWS
-    assert list(VIEWS.values()) == ["This week", "All passes", "Near the Moon", "Late discoveries",
-                                    "Famous flybys", "Sky watching", "Are we safe?", "Ask", "About"]
+    assert list(VIEWS.values()) == ["This week", "All passes", "Famous flybys", "Are we safe?", "Ask", "About"]
     assert set(VIEW_HELP) == set(VIEWS)
+    # pages that were folded into others
+    at = run(monkeypatch, tmp_path, params={"v": "moon"})
+    assert at.session_state["view"] == "table" and at.session_state["body"] == "moon" and not at.exception
+    assert any("Moon's center" in c.value for c in at.caption)
+    at = run(monkeypatch, tmp_path, params={"v": "late"})
+    assert at.session_state["view"] == "safe" and not at.exception
+    at = run(monkeypatch, tmp_path, params={"v": "sky"})
+    assert at.session_state["view"] == "next" and not at.exception
+    # Ask is out of the menu while the AI is off
+    assert "ask" not in at.radio[0].options and "Ask" not in at.radio[0].options
     at = run(monkeypatch, tmp_path, params={"v": "charts"})         # Charts is now part of All passes
     assert at.session_state["view"] == "table" and at.session_state["layout"] == "charts"
     assert not at.exception

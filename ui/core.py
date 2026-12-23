@@ -26,21 +26,19 @@ LD_KM = neo.LUNAR_DISTANCE_KM
 # every visitor, so the NASA key is used about eight times a day whatever the traffic.
 CHECK_BEFORE_DAYS, CHECK_AFTER_DAYS = 28, 27
 # The menu. An asteroid's own page ("object") is reached by search or by clicking, not from here.
-VIEWS = {"next": "This week", "table": "All passes", "moon": "Near the Moon",
-         "late": "Late discoveries", "famous": "Famous flybys", "sky": "Sky watching", "safe": "Are we safe?", "ask": "Ask",
-         "about": "About"}
+VIEWS = {"next": "This week", "table": "All passes", "famous": "Famous flybys", "safe": "Are we safe?",
+         "ask": "Ask", "about": "About"}
 VIEW_HELP = {
     "next": "What's passing Earth in the next 7 days, or the dates you pick, with the closest one played out.",
-    "table": "Every asteroid and comet passing in the dates you pick, as a table you can sort or as charts.",
-    "moon": "Asteroids passing near the Moon in the dates you pick, measured from the Moon's center.",
-    "late": "How many close passes in the last year were only spotted after they had gone by.",
+    "table": "Every asteroid and comet passing Earth or the Moon in the dates you pick, as a table or as charts.",
     "famous": "A few flybys worth knowing about, past and future, each with its own page.",
-    "sky": "The brightest asteroids passing in the next 30 days, and what you'd need to see each one.",
-    "safe": "How asteroids are found, how the risk is checked, and what could be done about one.",
+    "safe": "How asteroids are found, how the risk is checked, what could be done, and what we still miss.",
     "ask": "Ask a question in your own words, or check a news headline against JPL's numbers.",
     "about": "Where the data comes from, today's cross-check, every term explained, and privacy.",
 }
-DATED_VIEWS = ("next", "table", "moon")
+# old page addresses and where they go now
+OLD_VIEWS = {"check": "about", "charts": "table", "moon": "table", "late": "safe", "sky": "next"}
+DATED_VIEWS = ("next", "table")
 TZ = {"local": "My local time", "utc": "UTC", "tdb": "TDB (JPL's time scale)"}
 SOURCE = ("JPL Solar System Dynamics and CNEOS, close approach database "
           "(https://ssd-api.jpl.nasa.gov/cad.api)")
@@ -353,9 +351,9 @@ def warm_jpl_lists(today):
     if _warmed["day"] == today:
         return []
     _warmed["day"] = today
+    # the hazardous list is read from the orbit info, so it isn't fetched on its own
     return [_POOL.submit(_attempt, fn) for fn in (jpl.fetch_sentry, jpl.fetch_sentry_removed,
-                                                  jpl.fetch_hazardous, jpl.fetch_albedo,
-                                                  jpl.fetch_orbit_info)]
+                                                  jpl.fetch_albedo, jpl.fetch_orbit_info)]
 
 
 def open_object(des, pass_day="", jump=""):

@@ -9,15 +9,13 @@ from ai import client as ai_client
 from ui.safe_view import safe_view
 from ui.about_view import about_view
 from ui.ai_ui import ask_view
-from ui.core import (APP_NAME, DATED_VIEWS, MAX_DAYS, TZ, VIEW_HELP, VIEWS, footer, go_to, local_zone,
+from ui.core import (APP_NAME, DATED_VIEWS, MAX_DAYS, OLD_VIEWS, TZ, VIEW_HELP, VIEWS, footer, go_to, local_zone,
                      open_object)
 from ui.site_store import device_value
 from ui.famous_view import famous_view
-from ui.late_view import late_view
 from ui.moon_view import moon_view
 from ui.object_view import object_view
 from ui.passes_view import passes_view
-from ui.sky_view import sky_view
 
 logging.basicConfig(level=logging.INFO)
 
@@ -65,12 +63,13 @@ default_tz = "local" if local_zone() else "utc"
 _start = _qp("from", today, date.fromisoformat)
 _end = _qp("to", _start + timedelta(days=6), date.fromisoformat)
 # old links: the data check moved to About, Charts became part of All passes
-_v = {"check": "about", "charts": "table"}.get(_qp("v", "next"), _qp("v", "next"))
+_v = OLD_VIEWS.get(_qp("v", "next"), _qp("v", "next"))
 if _qp("q", "") and not _qp("obj", ""):      # old name-filter links now open the search
     _v = "object"
 _init("view", _v if (_v in VIEWS or _v == "object") else "next")
 _init("nav", st.session_state["view"] if st.session_state["view"] in VIEWS else None)
 _init("layout", "charts" if _qp("v", "") == "charts" else _qp("layout", "table"))
+_init("body", "moon" if _qp("v", "") == "moon" or _qp("body", "") == "moon" else "earth")
 _init("dates", (_start, max(_end, _start)))
 _init("tz", _qp("tz", default_tz) if _qp("tz", default_tz) in TZ else default_tz)
 _init("haz", _qp("haz", "0") == "1")
@@ -79,7 +78,7 @@ _init("maxld", max(_qp("maxld", 0.0, float), 0.0))
 _init("minm", max(_qp("minm", 0.0, float), 0.0))
 _init("obj", _qp("obj", "") or _qp("q", ""))
 _init("pass", _qp("pass", ""))
-_init("jump", "")
+_init("jump", _qp("jump", "") if _qp("obj", "") else "")
 _init("find", "")
 _init("units", "km")
 
@@ -134,20 +133,22 @@ if not seen_intro and ss["view"] == "next":
         st.markdown(
             "**New here?** This app shows every asteroid passing Earth, using NASA JPL's data. "
             "The page below shows what's passing this week. Search any name above, read about "
-            "**Famous flybys**, or check **Sky watching** to see if one is bright enough to spot. "
+            "**Famous flybys**, or read **Are we safe?** to see how we know nothing is coming. "
             "Every term is explained on the About page.")
         b1, b2, b3, _ = st.columns([1, 1, 1, 2])
         b1.button("Famous flybys", on_click=go_to, args=("famous",), key="intro_famous")
-        b2.button("Sky watching", on_click=go_to, args=("sky",), key="intro_sky")
+        b2.button("Are we safe?", on_click=go_to, args=("safe",), key="intro_safe")
         b3.button("Got it", type="primary", on_click=lambda: ss.update(intro_closed=True), key="intro_close")
 
 # Wide screens get every page in one row. Phones get four choices and a More list, since a
-# row of nine wraps into a block that's hard to scan. CSS shows one menu or the other.
+# full row wraps into a block that's hard to scan. CSS shows one menu or the other.
+# Ask is only in the menu when the AI is on. An old link to it still opens and says it's off.
+menu = [v for v in VIEWS if v != "ask" or ai_client.available()]
 with st.container(key="nav_wide"):
-    st.radio("View", list(VIEWS), format_func=VIEWS.get, key="nav", horizontal=True,
+    st.radio("View", menu, format_func=VIEWS.get, key="nav", horizontal=True,
              label_visibility="collapsed", on_change=_nav)
-phone_main = ["next", "safe", "ask" if ai_client.available() else "sky", "more"]
-phone_more = [v for v in VIEWS if v not in phone_main]
+phone_main = ["next", "safe", "ask" if "ask" in menu else "famous", "more"]
+phone_more = [v for v in menu if v not in phone_main]
 ss["nav_phone"] = ("more" if ss.get("more_open") or ss["view"] in phone_more else
                    ss["view"] if ss["view"] in phone_main else None)
 ss["nav_more"] = ss["view"] if ss["view"] in phone_more else None
@@ -174,7 +175,13 @@ if view in VIEW_HELP:
 # dates and time zone sit on the page itself
 picked = ss["dates"]
 if view in DATED_VIEWS:
-    d1, d2 = st.columns([2, 1])
+    if view == "table":
+        d1, d2, d3 = st.columns([2, 1, 1])
+        d3.segmented_control("Passing", ["earth", "moon"], key="body", required=True, width="stretch",
+                             format_func={"earth": "Earth", "moon": "The Moon"}.get,
+                             help="Passes near Earth, or near the Moon measured from the Moon's center.")
+    else:
+        d1, d2 = st.columns([2, 1])
     picked = d1.date_input("Dates", key="dates", help=f"Up to {MAX_DAYS} days.")
     d2.selectbox("Times in", list(TZ), format_func=TZ.get, key="tz")
     if ss["tz"] == "local" and not local_zone():
@@ -189,6 +196,7 @@ custom_dates = ok_dates and view in DATED_VIEWS and tuple(picked) != (today, tod
 st.query_params.from_dict({k: v for k, v in {
     "v": view,
     "layout": ss["layout"] if view == "table" and ss["layout"] != "table" else None,
+    "body": "moon" if view == "table" and ss["body"] == "moon" else None,
     "from": picked[0].isoformat() if custom_dates else None,
     "to": picked[1].isoformat() if custom_dates else None,
     "tz": ss["tz"] if ss["tz"] != default_tz else None,
@@ -212,15 +220,11 @@ elif view == "ask":
     ask_view()
 elif view == "famous":
     famous_view()
-elif view == "late":
-    late_view(today)
-elif view == "sky":
-    sky_view(today)
 elif not ok_dates:
     st.info("Pick an end date to load data.")
 elif days > MAX_DAYS:
     st.warning(f"Please pick a range of {MAX_DAYS} days or less.")
-elif view == "moon":
+elif view == "table" and ss["body"] == "moon":
     moon_view(*picked)          # draws its own footer, with the retrieval time
     st.stop()
 else:

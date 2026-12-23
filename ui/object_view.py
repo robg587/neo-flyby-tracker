@@ -193,8 +193,7 @@ def object_view():
                 st.markdown(picture, unsafe_allow_html=True)
                 st.caption(("Its measured size" if size_row.get("size_measured") else
                             "The middle of its estimated size range") + ", drawn to scale. The shape is a stand-in.")
-    links = ["[Its pass](#pass)", "[Can I see it?](#see)", "[Every pass](#passes)",
-             "[Impact risk](#risk)", "[Orbit and data](#details)"]
+    links = ["[Its pass](#pass)", "[Can I see it?](#see)", "[Impact risk](#risk)"]
     st.markdown(" · ".join(links))
     disc = entry.get("discovery") or {}
     if disc.get("discovery"):
@@ -218,18 +217,23 @@ def object_view():
         calendar_buttons(row, key="obj_cal")
         flyby_section(obj.get("spkid") or des, row)
         _sky_section(obj, des, row)
-        _history_section(hist, tz_label, now)
     _risk_section(summary, impacts, risk_error)
+    # the rest is for the curious, closed until asked for so the page stays short
+    st.markdown("#### More about it")
+    if hist_error is None and not hist.empty:
+        with st.expander("Every close approach to Earth, 1900 to 2200", icon=":material/timeline:"):
+            _history_section(hist, tz_label, now)
     if row is not None:
-        orbit_section(orbit, title, row)
-    _expert_section(obj, orbit, elements, phys, kind, des)
+        with st.expander("Its orbit around the Sun, in 3D", icon=":material/public:"):
+            orbit_section(orbit, title, row)
+    with st.expander("Orbit and data, for the detail-minded", icon=":material/table_chart:"):
+        _expert_section(obj, orbit, elements, phys, kind, des)
     if ss.get("jump"):
         scroll_to(ss["jump"], ss.get("table_nonce", 0))
         ss["jump"] = ""
 
 
 def _history_section(hist, tz_label, now):
-    st.subheader("Every close approach to Earth, 1900 to 2200", anchor="passes")
     fig = px.scatter(hist, x="when", y="miss_ld", log_y=True,
                      error_y=hist["miss_max_ld"] - hist["miss_ld"],
                      error_y_minus=hist["miss_ld"] - hist["miss_min_ld"],
@@ -259,7 +263,6 @@ def _history_section(hist, tz_label, now):
 
 
 def _expert_section(obj, orbit, elements, phys, kind, des):
-    st.subheader("Orbit and data, for the detail-minded", anchor="details")
     oclass = obj.get("orbit_class") or {}
     notes = [jpl.ORBIT_CLASSES.get(oclass.get("code"), "")]
     if obj.get("neo"):
@@ -306,7 +309,8 @@ def _expert_section(obj, orbit, elements, phys, kind, des):
                f"[Open in JPL's Small-Body Database]"
                f"(https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr={des.replace(' ', '%20')})")
 
-    with st.expander("Orbital elements"):
+    with st.container(border=True):
+        st.markdown("**Orbital elements**")
         def el(k, fmt):
             v = _num(elements.get(k))
             return fmt.format(v) if np.isfinite(v) else ""

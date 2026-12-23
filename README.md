@@ -50,14 +50,11 @@ JPL is complete inside 0.2 AU: every NeoWs pass inside 0.2 AU in 2026 was found 
 A search box at the top of every page finds any asteroid or comet in JPL's database by name, number or designation, and suggests close spellings when it finds nothing ("apofis" offers Apophis). Next to it, a switch shows distances and sizes in km and meters or in miles and feet, remembered on your device. The views sit below. The page address keeps the view, dates, time zone and filters, so any view can be shared as a link. Dates can span up to a year. Times show in your local time by default.
 
 - **This week.** The home page. It names the next pass, says plainly whether anything is a risk, and plays out the closest pass still to come. Next to that, the next passes with countdowns. Click a name to open it.
-- **All passes.** A table with the main columns first and a switch for all of them, or charts of miss distance vs size and a timeline. CSV download. Each row in the download carries its source, the retrieval time and JPL's orbit ID, so the numbers can be traced and cited.
-- **Near the Moon.** Passes within 0.01 AU of the Moon, the range JPL keeps for it.
-- **Late discoveries.** For the past year, how many of the passes closer than the Moon were first seen after they passed, the same day, or earlier.
+- **All passes.** Passes near Earth, or switch to passes near the Moon, measured from the Moon's center. A table with the main columns first and a switch for all of them, or charts of miss distance vs size and a timeline. CSV download. Each row in the download carries its source, the retrieval time and JPL's orbit ID, so the numbers can be traced and cited.
 - **Famous flybys.** Apophis in 2029, 2024 YR4, the record close 2020 VT4 and others, each a click from its flyby.
-- **Sky watching.** The brightest asteroids passing in the next 30 days, from JPL Horizons, with how bright they get and what it takes to see them. "Where to look" opens that asteroid's sky section.
 - **Ask.** Ask a question in your own words, like "what's the closest asteroid this month?", and get an answer from JPL's live data. Or paste a news headline in the same box and see how its claims compare with JPL's numbers.
-- **Are we safe?** How asteroids are found, how JPL checks the risk, the two objects worth knowing about, what DART showed, and the small rocks we still can't see. The counts and the risk list are live from JPL.
-- **Get alerts.** A button on the home page subscribes your calendar (Apple, Outlook or Google) or a feed reader to close passes, so you hear about them without checking back.
+- **Are we safe?** How asteroids are found, how JPL checks the risk, the two objects worth knowing about, what DART showed, and the small rocks we still can't see. It ends with how many of the past year's passes closer than the Moon were first seen only after they went by. The counts and the risk list are live from JPL.
+- **Get alerts.** A button on the home page subscribes your calendar (Apple, Outlook or Google) or a feed reader to close passes, so you hear about them without checking back. When an asteroid gets bright enough to see in a small telescope or better, the feeds get the days to look. That replaced a Sky watching page that most months had nothing to show.
 - **About.** Where the data comes from, every term explained, privacy, and the daily check against NASA's NeoWs feed. That check compares JPL's list with NeoWs for coverage, time disagreements, duplicates and renamed objects. It runs once a day on a fixed eight week window and is shared by every visitor, so the app makes one NeoWs call a day however many people use it.
 
 The filters (potentially hazardous only, on the impact risk list, distance and size) sit in a Filter button above the lists they apply to. When one is on, a line says so with a button to clear it. Clicking any row in a table opens that object's page, with a Back link to where you were.
@@ -112,6 +109,7 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 - `jpl.py` fetches the JPL data and builds one row per pass
 - `neo.py` fetches the NeoWs feed and holds the name helpers
 - `crosscheck.py` matches NeoWs to JPL and reports the differences
+- `bright.py` finds asteroids that will get bright enough to see, for the alerts
 - `visibility.py` asks JPL Horizons where an object will be in the sky and how bright
 - `flyby.py` gets a pass's path from JPL Horizons and lays it flat in its own plane
 - `orbit3d.py` draws orbits from their elements for the 3D view (a simple two-body model)

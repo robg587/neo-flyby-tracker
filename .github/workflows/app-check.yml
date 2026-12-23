@@ -3,10 +3,13 @@ name: app check
 # Opens the live app in a real browser every 6 hours and fails if it doesn't load. If
 # Streamlit Cloud has put the app to sleep, the check presses the wake-up button, so these
 # visits also keep the app awake for real visitors. GitHub can start scheduled runs late.
+# The app saves JPL's data once per UTC day, so the run just after midnight UTC takes the slow
+# first load of the day instead of a visitor.
 
 on:
   schedule:
     - cron: "23 */6 * * *"
+    - cron: "4 0 * * *"
   workflow_dispatch:
 
 permissions:

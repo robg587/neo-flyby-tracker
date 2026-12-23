@@ -4,7 +4,9 @@ import math
 
 import streamlit as st
 
-from ui.core import go_to, load_counts, load_sentry, m_text, open_object, safety_line
+import jpl
+from ui.core import load_counts, load_sentry, m_text, open_object, safety_line
+from ui.late_view import late_section
 
 # NASA's estimate of how many near Earth asteroids are 140 m or wider, found or not
 EST_140M = 25_000
@@ -60,11 +62,11 @@ def safe_view():
 
     st.markdown("#### How the risk is checked")
     if sentry is not None and not sentry.empty:
-        small = (sentry["diameter_m"].dropna() < 25).mean()
+        sizes = sentry["diameter_m"].dropna()
+        share = (f" About {math.floor(100 * (sizes < 25).mean())}% of them are under 25 m wide, small "
+                 "enough that most would break up in the air." if len(sizes) else "")
         st.write(f"Every new orbit is run through JPL's Sentry system, which looks 100 years ahead for any "
-                 f"chance of meeting Earth. Right now {len(sentry):,} objects are on its list. About "
-                 f"{math.floor(100 * small)}% of them are under 25 m wide, small enough that most would "
-                 "break up in the air.")
+                 f"chance of meeting Earth. Right now {len(sentry):,} objects are on its list.{share}")
     st.write("A new asteroid often gets a small chance of impact at first, because a few nights of "
              "sightings leave its path loose. More sightings tighten it, and the chance almost always "
              "drops to zero. That's what happened with 2024 YR4. Its odds of hitting Earth in 2032 "
@@ -94,6 +96,7 @@ def safe_view():
              "hours before they hit, so people knew where to look for the flash.")
     st.write("New telescopes will close the gap. The Rubin Observatory in Chile has begun its survey, and "
              "NASA's NEO Surveyor space telescope is planned to launch in 2027.")
-    st.button("See passes found too late", on_click=go_to, args=("late",), key="safe_late")
+    st.markdown("#### Found too late, in the last year")
+    late_section(jpl.today_utc())
     st.caption("Counts and the risk list are live from JPL's Small-Body Database and Sentry. Background "
                "from NASA's Planetary Defense Coordination Office and CNEOS.")

@@ -64,7 +64,6 @@ def orbit_section(orbit, name, row):
     el = elements_from_sbdb(orbit)
     if el is None:
         return
-    st.subheader("Its orbit around the Sun")
     jd = orbit3d.jd_from_timestamp(row["approach_time"])
     moid = _num(orbit.get("moid"))
     st.plotly_chart(orbit_figure(el, name, jd, moid), width="stretch")

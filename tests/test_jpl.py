@@ -29,10 +29,10 @@ CAD = {"count": "3", "fields": CAD_FIELDS, "data": [
 ]}
 
 
-ORBIT_INFO = {"fields": ["full_name", "first_obs", "last_obs", "data_arc", "condition_code", "n_obs_used"],
-              "data": [["       (2026 WG2)", "2026-11-19", "2026-11-21", None, "7", 40],
-                       [" 33342 (1998 WT24)", "1998-11-25", "2026-01-10", "9908", "0", 2500],
-                       ["       (2026 AB)", "2026-12-09", "2026-12-12", "3", "8", 22]]}
+ORBIT_INFO = {"fields": ["full_name", "first_obs", "last_obs", "data_arc", "condition_code", "n_obs_used", "pha"],
+              "data": [["       (2026 WG2)", "2026-11-19", "2026-11-21", None, "7", 40, "N"],
+                       [" 33342 (1998 WT24)", "1998-11-25", "2026-01-10", "9908", "0", 2500, "Y"],
+                       ["       (2026 AB)", "2026-12-09", "2026-12-12", "3", "8", 22, "N"]]}
 
 OBJECT = {"object": {"des": "33342", "fullname": "33342 (1998 WT24)", "spkid": "20033342",
                      "kind": "an", "neo": True, "pha": True, "orbit_class": {"name": "Aten"}},
@@ -110,8 +110,6 @@ class JplSession:
             return Resp({"object": {"des": "2001 MS3", "fullname": "(2001 MS3)"}})
         if "first_obs" in params.get("fields", ""):
             return Resp(ORBIT_INFO)
-        if params.get("sb-group") == "pha":
-            return Resp({"fields": ["full_name"], "data": [[" 33342 (1998 WT24)"]]})
         return Resp({"fields": ["full_name", "albedo"], "data": [[" 33342 (1998 WT24)", "0.654"]]})
 
 
