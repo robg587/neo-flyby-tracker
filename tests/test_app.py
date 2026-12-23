@@ -352,6 +352,14 @@ def test_axis_labels_are_written_out():
     assert text == ["0", "1 million", "2 million"]
     assert km_ticks(1.2e9)[1][-1] == "1 billion"
     assert all(t[-1] not in "kMG" for t in km_ticks(6.5e7)[1])
+    for top in (5e3, 9.5e4, 6.5e5, 1.6e6, 6.5e7):    # always 2 to 5 round steps, never dozens
+        assert 3 <= len(km_ticks(top)[0]) <= 6, top
+
+
+def test_earth_marker_only_when_true_disc_is_too_small():
+    from ui.flyby_ui import EARTH_PX, MOON_PX, OBJECT_PX, earth_enlarged
+    assert EARTH_PX > MOON_PX > OBJECT_PX
+    assert earth_enlarged(2e6) and not earth_enlarged(9.5e4)
 
 
 def test_flyby_times_are_in_words():

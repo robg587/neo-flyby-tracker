@@ -165,17 +165,12 @@ def km_text(km):
     return f"{km:,.0f} km" if km < 1e6 else f"{km / 1e6:.2f} million km"
 
 
-def km_ticks(top, most=4):
-    """Round tick values from 0 up to top, at most `most` above 0, written out in words so
-    nobody has to know that M means million or G billion."""
-    step = 1.0
-    while top / step > most:
-        for f in (2, 2.5, 2):
-            step *= f
-            if top / step <= most:
-                break
-    while top / step < 2 and step > 1:
-        step /= 10
+def km_ticks(top):
+    """Round tick values from 0 up to top, written out in words so nobody has to know that M
+    means million or G billion. The step is the largest 1, 2 or 5 times a power of ten that
+    still gives at least two ticks above 0."""
+    nice = [m * 10 ** e for e in range(0, 13) for m in (1, 2, 5)]
+    step = max([n for n in nice if n <= top / 2] or [1])
     vals = [k * step for k in range(int(top // step) + 1)]
 
     def words(v):

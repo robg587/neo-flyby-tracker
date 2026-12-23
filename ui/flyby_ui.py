@@ -58,6 +58,43 @@ def _km_axes(fig, extent, title):
     fig.update_yaxes(scaleanchor="x", scaleratio=1)
 
 
+# Marker sizes in pixels, kept in order of real size: Earth is 3.7 times the Moon's width and
+# every asteroid here is far smaller than either. Only distances are to scale at wide zooms.
+EARTH_PX, MOON_PX, OBJECT_PX = 20, 8, 7
+# beyond this half-width the true Earth disc is under about 20 pixels across, so a marker stands in
+EARTH_MARKER_FROM_KM = 150_000
+
+
+def earth_enlarged(extent):
+    return extent > EARTH_MARKER_FROM_KM
+
+
+def _earth(fig, extent):
+    """Earth at the center: its true disc, plus a visible marker when the true disc is too small
+    to see. Records which one it drew, for the caption."""
+    fig.add_shape(type="circle", x0=-flyby.EARTH_RADIUS_KM, y0=-flyby.EARTH_RADIUS_KM,
+                  x1=flyby.EARTH_RADIUS_KM, y1=flyby.EARTH_RADIUS_KM,
+                  fillcolor="#2f6fb5", line=dict(color="#2f6fb5"))
+    big = earth_enlarged(extent)
+    fig.add_trace(go.Scatter(x=[0] if big else [None], y=[0] if big else [None], mode="markers+text",
+                             name="Earth (enlarged to be seen)" if big else "Earth (to scale)",
+                             text=["Earth"] if big else None, textposition="bottom center",
+                             textfont=dict(size=11, color="#2f6fb5"),
+                             marker=dict(size=EARTH_PX if big else 8, color="#2f6fb5",
+                                         line=dict(color="white", width=1)), hoverinfo="name"))
+    fig.update_layout(meta={"earth_enlarged": big})
+
+
+def scale_words(fig, moon=False):
+    """What on the chart is to scale and what is enlarged, in one or two sentences."""
+    if (fig.layout.meta or {}).get("earth_enlarged"):
+        return ("Distances are to scale. At this zoom Earth" + (" and the Moon" if moon else "")
+                + " would be too small to see, so " + ("they are" if moon else "it is")
+                + " drawn larger, with Earth still bigger than the Moon. The red dot is far larger "
+                "than the real object.")
+    return "Earth and distances are to scale. The red dot is far larger than the real object."
+
+
 def flyby_figure(path, miss_km, name, extent=None, height=620, lo_km=None, hi_km=None):
     i = path.attrs["ca_index"]
     ca_time = path["time_tdb"].iloc[i]
@@ -72,12 +109,7 @@ def flyby_figure(path, miss_km, name, extent=None, height=620, lo_km=None, hi_km
             cx, cy = flyby.circle(radius)
             fig.add_trace(go.Scatter(x=cx, y=cy, mode="lines", name=label, hoverinfo="name",
                                      line=dict(color="#9e9e9e", dash=dash, width=1)))
-    fig.add_shape(type="circle", x0=-flyby.EARTH_RADIUS_KM, y0=-flyby.EARTH_RADIUS_KM,
-                  x1=flyby.EARTH_RADIUS_KM, y1=flyby.EARTH_RADIUS_KM,
-                  fillcolor="#2f6fb5", line=dict(color="#2f6fb5"))
-    # legend entry only; the disc itself is the shape above, drawn to scale
-    fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="Earth (to scale)",
-                             marker=dict(size=8, color="#2f6fb5")))
+    _earth(fig, extent)
     # the path, with hover in plain words
     secs = (path["time_tdb"] - ca_time).dt.total_seconds()
     hover = [f"{_offset_label(t) if abs(t) >= 60 else 'closest approach'}<br>"
@@ -143,9 +175,7 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
             cx, cy = flyby.circle(radius)
             fig.add_trace(go.Scatter(x=cx, y=cy, mode="lines", name=label, hoverinfo="skip",
                                      line=dict(color="#9e9e9e", dash=dash, width=1)))
-    fig.add_shape(type="circle", x0=-flyby.EARTH_RADIUS_KM, y0=-flyby.EARTH_RADIUS_KM,
-                  x1=flyby.EARTH_RADIUS_KM, y1=flyby.EARTH_RADIUS_KM,
-                  fillcolor="#2f6fb5", line=dict(color="#2f6fb5"))
+    _earth(fig, extent)
     fig.add_trace(go.Scatter(x=path["u"], y=path["v"], mode="lines", name="Full path",
                              line=dict(color="#d62728", width=1, dash="dot"), hoverinfo="skip"))
     show_moon = moon is not None and len(moon) == len(path)
@@ -158,11 +188,11 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
         out = [go.Scatter(x=path["u"].iloc[: k + 1], y=path["v"].iloc[: k + 1], mode="lines",
                           line=dict(color="#d62728", width=3), name=name, hoverinfo="skip"),
                go.Scatter(x=[path["u"].iloc[k]], y=[path["v"].iloc[k]], mode="markers",
-                          marker=dict(size=12, color="#d62728", line=dict(color="white", width=2)),
+                          marker=dict(size=OBJECT_PX, color="#d62728", line=dict(color="white", width=1)),
                           name=name, showlegend=False, hoverinfo="skip")]
         if show_moon:
             out.append(go.Scatter(x=[moon["u"].iloc[k]], y=[moon["v"].iloc[k]], mode="markers",
-                                  marker=dict(size=12, color="#bdbdbd", line=dict(color="#616161", width=1)),
+                                  marker=dict(size=MOON_PX, color="#bdbdbd", line=dict(color="#616161", width=1)),
                                   name="Moon", hoverinfo="skip"))
         return out + [clock(k)]
 
@@ -201,6 +231,7 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
         height=height, margin=dict(t=20, b=150),
         legend=dict(orientation="h", y=-0.24), uirevision="flyby")
     _km_axes(fig, extent, "km from Earth's center")
+    fig.update_xaxes(title_text=None)    # the y title says it, and this one ran into the buttons
     return fig
 
 
@@ -229,7 +260,7 @@ def flyby_section(spkid, row):
             near = None
         left, right = st.columns(2)
         with left:
-            st.caption("Close up, Earth to scale")
+            st.caption("Close up" + ("" if earth_enlarged(zoom) else ", Earth to scale"))
             if near is not None and not near.empty:
                 st.plotly_chart(flyby_figure(near, miss_km, name, extent=zoom, height=480, lo_km=lo_km, hi_km=hi_km),
                                 width="stretch")
@@ -261,8 +292,13 @@ def flyby_section(spkid, row):
                         ", too narrow to see at this scale. The orbit is very well known."))
     st.write(" ".join(lines))
     st.caption("Seen from straight above the plane the object moved in, with Earth at the center. "
-               "Distances are to scale. The dotted circle marks the Moon's distance, not where the "
-               "Moon was. Marks show time before (-) and after (+) closest approach. Path from JPL "
+               + (("In the wider view, distances are to scale and Earth's marker is enlarged so you "
+                   "can see it. " if miss_km < LD_KM else "Distances are to scale. Earth's marker is "
+                   "enlarged so you can see it. ")
+                  if earth_enlarged(max(path["u"].abs().max(), path["v"].abs().max()) * 1.08)
+                  else "Earth and distances are to scale. ")
+               + "The dotted circle marks the Moon's distance, not where the "
+               "Moon was. Marks show time before and after closest approach. Path from JPL "
                "Horizons, using JPL's current orbit.")
 
     # the same pass, played out
@@ -270,18 +306,20 @@ def flyby_section(spkid, row):
     center = row["approach_time"].tz_localize(None).to_pydatetime()
     if miss_km < LD_KM and near is not None and not near.empty:
         # the close up: the Moon is far off this scale, so it is left out
-        st.plotly_chart(flyby_animation(near, miss_km, name, extent=zoom), width="stretch")
-        st.caption("The close up, played out. Press Play or drag the slider. Earth is to scale.")
+        fig = flyby_animation(near, miss_km, name, extent=zoom)
+        st.plotly_chart(fig, width="stretch")
+        st.caption("The close up, played out. Press Play or drag the slider. " + scale_words(fig))
     else:
         try:
             moon = flyby.project(load_moon(center, half), path)
         except Exception:
             moon = None
-        st.plotly_chart(flyby_animation(path, miss_km, name, moon=moon), width="stretch")
-        moon_note = ""
+        fig = flyby_animation(path, miss_km, name, moon=moon)
+        st.plotly_chart(fig, width="stretch")
+        moon_note = " " + scale_words(fig, moon is not None)
         if moon is not None:
             tilt = float(moon["off_plane_km"].median())
-            moon_note = (" The gray dot is the Moon where it really was at each moment, from JPL "
+            moon_note += (" The gray dot is the Moon where it really was at each moment, from JPL "
                          "Horizons. It is drawn flat onto the same plane, so it can look closer to the "
                          f"path than it was. It sat about {tilt:,.0f} km above or below that plane.")
         st.caption("Press Play or drag the slider." + moon_note)
@@ -339,9 +377,10 @@ def home_flyby(row):
         bend = flyby.bend_degrees(path)
         why = (f" Earth's gravity bends its path by about {bend:.0f}° as it goes by." if bend >= 1 else
                " It moves too fast for Earth's gravity to bend its path much.")
-    st.caption("Press Play. You're looking down on the path, with Earth at the center, to scale"
-               + (", and the gray dot is the Moon" if miss_km >= LD_KM else "")
-               + ". The path is predicted from JPL's current orbit." + why)
+    has_moon = any(t.name == "Moon's path" for t in fig.data)
+    st.caption("Press Play. You're looking down on the path, with Earth at the center"
+               + (" and the gray dot as the Moon" if has_moon else "") + ". "
+               + scale_words(fig, has_moon) + " The path is predicted from JPL's current orbit." + why)
 
 
 @st.cache_data(max_entries=64, ttl=3600, show_spinner=False)
