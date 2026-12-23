@@ -37,6 +37,8 @@ How to write
 - Give the numbers exactly as the tools give them, rounded sensibly, with units. Say "times the \
 Moon's distance", not "LD". Dates are UTC.
 - Sizes estimated from brightness are a range. Say so.
+- When you give impact odds, give the object's size too, so the odds aren't scarier than they are.
+- When an object's name comes from find_passes, pass its designation to object_info.
 - On impact risk, say only what the data says. If an object is not on Sentry's list, say JPL's Sentry \
 system found no possible impact in about the next 100 years. Never add your own odds or scenarios.
 - Don't do arithmetic that makes new numbers, like adding or dividing. Quote what the tools give.
@@ -84,10 +86,14 @@ TOOLS = [
     },
     {
         "name": "impact_risk_list",
-        "description": "Objects on JPL's Sentry impact monitoring list, highest impact probability first.",
+        "description": "Objects on JPL's Sentry impact monitoring list with their size. sort_by probability "
+                       "gives the highest raw odds first, which are mostly tiny objects. sort_by palermo gives "
+                       "the highest overall risk first, weighing size and timing, which is usually the better "
+                       "answer to 'which asteroid is the most dangerous'.",
         "input_schema": {
             "type": "object",
-            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 10}},
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 10},
+                           "sort_by": {"type": "string", "enum": ["probability", "palermo"]}},
             "required": ["limit"],
             "additionalProperties": False,
         },
@@ -163,15 +169,25 @@ def object_info(name):
             "did_you_mean": [label for label, _ in close]}
 
 
-def impact_risk_list(limit=5, load=None):
+def impact_risk_list(limit=5, sort_by="probability", load=None):
+    if sort_by not in ("probability", "palermo"):
+        raise ToolInputError("sort_by must be probability or palermo.")
     if load is None:
         from ui.core import load_sentry
         load = load_sentry
-    s = load().sort_values("impact_prob", ascending=False).head(_limit(limit))
-    return {"note": "Impact probability is the chance of any impact over all the years listed. The Torino "
-                    "scale runs 0 (no hazard) to 10.",
-            "objects": [{"designation": r["des"], "impact_probability": r["impact_prob"],
+    col = "impact_prob" if sort_by == "probability" else "palermo_cum"
+    s = load().sort_values(col, ascending=False).head(_limit(limit))
+    num = lambda v: None if pd.isna(v) else v
+    return {"note": "Impact probability is the chance of any impact over all the years listed. The Palermo "
+                    "scale weighs that chance by the object's size and how soon it could hit; below -2 means "
+                    "no cause for concern. The Torino scale runs 0 (no hazard) to 10. Most objects with the "
+                    "highest odds are only a few meters across, and objects under about 25 m usually break "
+                    "up in the atmosphere.",
+            "sorted_by": sort_by,
+            "objects": [{"designation": r["des"], "impact_probability": num(r["impact_prob"]),
                          "odds": f"1 in {1 / r['impact_prob']:,.0f}" if r["impact_prob"] else None,
+                         "estimated_diameter_m": None if pd.isna(r.get("diameter_m")) else round(r["diameter_m"]),
+                         "palermo_scale": num(r["palermo_cum"]),
                          "torino_scale": None if pd.isna(r["torino_max"]) else int(r["torino_max"]),
                          "years_with_possible_impacts": r["impact_years"]} for _, r in s.iterrows()]}
 

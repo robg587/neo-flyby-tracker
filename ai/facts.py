@@ -29,6 +29,7 @@ def _pass(row):
     return {
         "closest_approach_utc": f"{row['approach_utc']:%Y-%m-%d %H:%M}",
         "distance_km": _round(_num(row["miss_km"])),
+        "height_above_surface_km": _round(_num(row["miss_km"]) - 6371),
         "distance_moon_distances": _round(_num(row["miss_ld"]), 3),
         "distance_3sigma_range_km": [_km(row["miss_min_ld"]), _km(row["miss_max_ld"])],
         "timing_uncertainty": row.get("time_sigma") or None,
@@ -48,6 +49,7 @@ def build_facts(entry, sentry, impacts, hist, now=None, sentry_failed=False):
     facts = {
         "today_utc": f"{now:%Y-%m-%d}",
         "name": obj.get("fullname") or obj.get("des"),
+        "designation": obj.get("des"),
         "kind": kind,
         "orbit_class": (obj.get("orbit_class") or {}).get("name"),
         "near_earth_object": bool(obj.get("neo")),
@@ -127,6 +129,7 @@ def pass_facts(row):
         "designation": row.get("des"),
         "closest_approach_utc": f"{row['approach_utc']:%Y-%m-%d %H:%M}",
         "distance_km": _round(_num(row.get("miss_km"))),
+        "height_above_surface_km": _round(_num(row.get("miss_km")) - 6371) if _num(row.get("miss_km")) else None,
         "distance_moon_distances": _round(_num(row.get("miss_ld")), 2),
         "speed_km_s": _round(_num(row.get("speed_kms")), 1),
         "potentially_hazardous": bool(row.get("hazardous")),

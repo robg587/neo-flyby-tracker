@@ -301,3 +301,27 @@ def test_each_request_counts_against_the_visit(monkeypatch, tmp_path):
     next(b for b in at.button if "How big" in b.label).click()
     at.run()
     assert at.session_state["ai_used"] == 2
+
+
+def test_full_names_become_search_names():
+    import jpl
+    assert jpl.search_name("99942 Apophis (2004 MN4)") == "99942"
+    assert jpl.search_name("5693 (1993 EA)") == "5693"
+    assert jpl.search_name("(2011 TO)") == "2011 TO"
+    assert jpl.search_name("2024 YR4") == "2024 YR4" and jpl.search_name("1P/Halley") == "1P/Halley"
+
+
+def test_hype_check_survives_jpl_being_down():
+    def down(name):
+        raise RuntimeError("JPL returned an error (503)")
+    api = FakeAPI(say(json.dumps({"object_name": "Apophis", "claims": []})))
+    with pytest.raises(ai.AIError, match="Couldn't reach JPL"):
+        hype.check("Apophis news", api=api, lookup=down)
+
+
+def test_impact_list_gives_sizes_and_can_sort_by_palermo():
+    s = pd.DataFrame({"des": ["tiny", "big"], "impact_prob": [0.1, 1e-5], "palermo_cum": [-3.0, -1.5],
+                      "torino_max": [0, 0], "impact_years": ["2095-2122", "2182"], "diameter_m": [7.0, 490.0]})
+    out = ask_ai.impact_risk_list(2, load=lambda: s)
+    assert out["objects"][0]["designation"] == "tiny" and out["objects"][0]["estimated_diameter_m"] == 7
+    assert ask_ai.impact_risk_list(2, sort_by="palermo", load=lambda: s)["objects"][0]["designation"] == "big"

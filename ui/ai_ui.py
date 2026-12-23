@@ -40,13 +40,21 @@ def kept_text(key, make, background=False):
     if background:
         def job():
             try:
-                _store(key, make())
+                _store(key, _safe(make))
             finally:
                 with _LOCK:
                     _RUNNING.discard(key)
         threading.Thread(target=job, daemon=True).start()
         return None
-    return _store(key, make())
+    return _store(key, _safe(make))
+
+
+def _safe(make):
+    try:
+        return make()
+    except Exception as e:      # the page shows its plain version instead
+        ai.log.warning("ai text failed: %s", e)
+        return None
 
 
 def _store(key, text):
@@ -58,6 +66,22 @@ def _store(key, text):
         else:
             _FAILED[key] = time.time()
     return text
+
+
+WRITES_PER_VISIT = 10
+
+
+def _may_write(key):
+    """Reading levels and chart descriptions are kept for everyone, so a kept one is free. A new
+    one counts against this visit, so one visitor can't use up the day's writing."""
+    with _LOCK:
+        if key in _KEPT:
+            return True
+    n = st.session_state.get("ai_written", 0)
+    if n >= WRITES_PER_VISIT:
+        return False
+    st.session_state["ai_written"] = n + 1
+    return True
 
 
 def _per_visit_left():
@@ -106,9 +130,12 @@ def reading_level(entry, sentry, impacts, hist, sentry_failed, plain):
         return
     des = entry["object"]["des"]
     today = pd.Timestamp.now(tz="UTC").date()
-    facts = F.build_facts(entry, sentry, impacts, hist, sentry_failed=sentry_failed)
-    with st.spinner("Writing it out..."):
-        text = kept_text(("level", des, level, str(today)), lambda: writer.explain(facts, level))
+    key = ("level", des, level, str(today))
+    text = None
+    if _may_write(key):
+        with st.spinner("Writing it out..."):
+            text = kept_text(key, lambda: writer.explain(
+                F.build_facts(entry, sentry, impacts, hist, sentry_failed=sentry_failed), level))
     if text:
         st.write(text)
         st.caption(CREDIT)
@@ -125,10 +152,12 @@ def describe_chart(path, row, name, key):
     k = ("chart", row["des"] if "des" in row else name, f"{row['approach_utc']:%Y-%m-%d %H}")
     if st.button("Describe the chart in more detail", key=key, icon=":material/description:",
                  type="tertiary"):
-        st.session_state[key + "_on"] = True
-    if st.session_state.get(key + "_on"):
-        with st.spinner("Describing the chart..."):
-            text = kept_text(k, lambda: writer.describe_chart(F.flyby_facts(path, row, name)))
+        st.session_state[key + "_on"] = k          # for this pass only, not every page after it
+    if st.session_state.get(key + "_on") == k:
+        text = None
+        if _may_write(k):
+            with st.spinner("Describing the chart..."):
+                text = kept_text(k, lambda: writer.describe_chart(F.flyby_facts(path, row, name)))
         if text:
             st.write(text)
             st.caption(CREDIT)
@@ -148,8 +177,8 @@ def _evidence(evidence):
             if rows:
                 st.dataframe(pd.DataFrame(rows), hide_index=True)
         elif "name" in ev and "orbit" in ev:
-            st.button(f"Open {ev['name']}'s page", on_click=open_object, args=(ev["name"],),
-                      key=f"ev_{ev['name']}")
+            st.button(f"Open {ev['name']}'s page", on_click=open_object,
+                      args=(ev.get("designation") or ev["name"],), key=f"ev_{ev['name']}")
         elif "objects" in ev:
             st.dataframe(pd.DataFrame(ev["objects"]), hide_index=True)
 
@@ -176,6 +205,9 @@ def _ask_section():
             if e.billed:
                 _count()
             st.warning(str(e))
+        except Exception as e:
+            ai.log.warning("ask failed: %s", e)
+            st.warning("Something went wrong answering that. Try again in a minute.")
         else:
             if not st.session_state["ask_result"][1]["saved"]:
                 _count()
@@ -209,6 +241,9 @@ def _hype_section():
             if e.billed:
                 _count()
             st.warning(str(e))
+        except Exception as e:
+            ai.log.warning("hype check failed: %s", e)
+            st.warning("Something went wrong checking that. Try again in a minute.")
     res = st.session_state.get("hype_result")
     if not res:
         return
@@ -221,7 +256,8 @@ def _hype_section():
         st.caption("The verdicts are worked out by code from JPL's numbers, allowing 15% for rounding. "
                    + ("The explanation is " + CREDIT[0].lower() + CREDIT[1:] if res["explanation"] else ""))
     if res["facts"]:
-        st.button(f"Open {res['object']}'s page", on_click=open_object, args=(res["object"],), key="hype_open")
+        st.button(f"Open {res['object']}'s page", on_click=open_object,
+                  args=(res.get("designation") or res["object"],), key="hype_open")
 
 
 def _jpl_says(c):

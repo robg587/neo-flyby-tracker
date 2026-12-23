@@ -330,8 +330,9 @@ def fetch_sentry(session=None):
         "palermo_cum": _num(d.get("ps_cum")),       # Palermo scale, log10 of risk vs background
         "torino_max": _num(d.get("ts_max")),        # Torino scale, 0 to 10
         "impact_years": d.get("range"),             # years with possible impacts
+        "diameter_m": (_num(d.get("diameter")) or float("nan")) * 1000,   # Sentry's size estimate
     } for d in payload.get("data", [])]
-    return pd.DataFrame(rows, columns=["des", "impact_prob", "palermo_cum", "torino_max", "impact_years"])
+    return pd.DataFrame(rows, columns=["des", "impact_prob", "palermo_cum", "torino_max", "impact_years", "diameter_m"])
 
 
 def fetch_sentry_removed(session=None):
@@ -413,10 +414,25 @@ def fetch_orbit_info(session=None):
     return df.drop_duplicates("full_name").set_index("full_name")
 
 
+def search_name(name):
+    """A name JPL's search accepts: '99942 Apophis (2004 MN4)' gives '99942', '(2011 TO)' gives
+    '2011 TO'. Anything else is left as it is."""
+    text = (name or "").strip()
+    m = re.match(r"^(\d+)\s+.*\(.+\)$", text) or re.match(r"^(\d+)\s*\(.+\)$", text)
+    if m:
+        return m.group(1)
+    m = re.match(r"^\((.+)\)$", text)
+    return m.group(1).strip() if m else text
+
+
 def lookup_object(name, session=None):
     """JPL's Small-Body Database entry for one object: names, orbit, discovery and
     physical data. Returns (entry, None), or (None, [(name, des), ...]) when the search
-    matches several objects, or (None, []) when it matches nothing."""
+    matches several objects, or (None, []) when it matches nothing.
+
+    JPL's full names, like '99942 Apophis (2004 MN4)' or '(2011 TO)', are what the app shows,
+    but JPL's search rejects them, so they are cut to the number or the designation first."""
+    name = search_name(name)
     label = "object_" + re.sub(r"\W", "_", name.strip())
     payload = _get_json(SBDB_URL, {"sstr": name.strip(), "phys-par": "1", "discovery": "1", "full-prec": "1"},
                         session, label, expect_data=False)
@@ -490,7 +506,7 @@ def build(cad, sentry=None, removed=None, hazardous=None, albedo=None, orbit_inf
     df["found"] = df["found_days_before"].map(found_label)
 
     if sentry is not None:
-        df = df.merge(sentry.drop_duplicates("des"), on="des", how="left")
+        df = df.merge(sentry.drop(columns="diameter_m", errors="ignore").drop_duplicates("des"), on="des", how="left")
     else:
         for col in ("impact_prob", "palermo_cum", "torino_max", "impact_years"):
             df[col] = None

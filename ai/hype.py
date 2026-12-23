@@ -232,7 +232,11 @@ def _check(text, api, lookup):
         return {"object": None, "verdict": "Can't check", "checks": [], "facts": None,
                 "explanation": "The headline doesn't name an asteroid, so there's nothing to look up. "
                                "Try one that names it, like Apophis or 2024 YR4."}
-    facts, matches = lookup(name)
+    try:
+        facts, matches = lookup(name)
+    except Exception as e:
+        ai.log.warning("hype lookup %s: %s", name, e)
+        raise ai.AIError("Couldn't reach JPL's database just now. Try again in a minute.", billed=True)
     if facts is None:
         return {"object": name, "verdict": "Can't check", "checks": [], "facts": None,
                 "explanation": f"JPL's database has nothing called \"{name}\"." if not matches else
@@ -247,5 +251,5 @@ def _check(text, api, lookup):
     explanation = ai.text_of(r)
     if unsupported(explanation, facts, checks, {"headline": numbers_in(text)}):
         explanation = None
-    return {"object": facts["name"], "verdict": verdict, "checks": checks, "facts": facts,
+    return {"object": facts["name"], "designation": facts.get("designation"), "verdict": verdict, "checks": checks, "facts": facts,
             "explanation": explanation}
