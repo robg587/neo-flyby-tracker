@@ -74,3 +74,57 @@ def test_frame_indices():
     assert flyby.frame_indices(10) == list(range(10))
     idx = flyby.frame_indices(241, 90)
     assert idx[0] == 0 and idx[-1] == 240 and 85 <= len(idx) <= 90
+
+
+@pytest.fixture
+def shown(monkeypatch):
+    """The settings the chart reads from the visitor's session."""
+    import streamlit as st
+    for k, v in {"tz": "utc", "units": "km"}.items():
+        st.session_state[k] = v
+
+
+def _moon_like(path, u, v):
+    """A fake Moon at fixed plane coordinates for every row of path."""
+    m = path[["time_tdb"]].copy()
+    m["u"], m["v"] = u, v
+    m["x"], m["y"], m["z"] = u, v, 0.0
+    return m
+
+
+def test_moon_moves_with_the_frames_on_the_home_chart(shown):
+    from ui import flyby_ui
+    path = flyby.to_flyby_plane(flyby.parse_vectors(VECTORS))
+    moon = _moon_like(path, np.linspace(-300_000, -200_000, len(path)), 100_000.0)
+    fig = flyby_ui.home_animation(path, 40_000, "Test", extent=480_000, moon=moon)
+    xs = [f.data[2].x[0] for f in fig.frames]           # trail, dot, Moon dot, edge arrow, clock
+    assert len(set(xs)) > 5 and xs == sorted(xs)       # the Moon moves, one way
+    assert all(f.data[3].x[0] is None for f in fig.frames)
+    assert "gray dot is the Moon" in fig.layout.meta["moon"]
+
+
+def test_moon_off_the_chart_gets_an_arrow_at_the_edge(shown):
+    from ui import flyby_ui
+    path = flyby.to_flyby_plane(flyby.parse_vectors(VECTORS))
+    moon = _moon_like(path, -380_000.0, 50_000.0)
+    dot, edge = flyby_ui.moon_traces(moon, 0, 100_000)
+    assert dot.x[0] is None
+    assert edge.x[0] == pytest.approx(-90_000) and edge.marker.symbol == "arrow"
+    assert edge.marker.angle == pytest.approx(np.degrees(np.arctan2(-380_000, 50_000)))
+    assert "Moon this way" in edge.text[0]
+    assert "off this chart" in flyby_ui.moon_words(path, moon, 100_000, path.attrs["ca_index"])
+
+
+def test_home_chart_plays_without_a_moon_of_the_wrong_length(shown):
+    from ui import flyby_ui
+    path = flyby.to_flyby_plane(flyby.parse_vectors(VECTORS))
+    moon = _moon_like(path, 0.0, 380_000.0).iloc[:5]
+    fig = flyby_ui.home_animation(path, 40_000, "Test", extent=480_000, moon=moon)
+    assert fig.layout.meta["moon"] == "" and len(fig.frames[0].data) == 3
+
+
+def test_moon_on_circle_keeps_its_true_distance_and_direction():
+    from ui import flyby_ui
+    m = pd.DataFrame({"u": [3.0, 0.0], "v": [4.0, -1.0], "x": [0.0, 0.0], "y": [0.0, 0.0], "z": [10.0, 2.0]})
+    out = flyby_ui.moon_on_circle(m)
+    assert out["u"].tolist() == pytest.approx([6.0, 0.0]) and out["v"].tolist() == pytest.approx([8.0, -2.0])

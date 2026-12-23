@@ -83,7 +83,7 @@ def safe_view():
 
     st.markdown("#### What could be done")
     st.write("In 2022 NASA crashed its DART spacecraft into Dimorphos, a moonlet about 150 m wide that "
-             "circles a bigger asteroid. The hit shortened its orbit by about 32 minutes. It showed that a "
+             "circles a bigger asteroid. The hit shortened its orbit by about 33 minutes. It showed that a "
              "spacecraft can change an asteroid's path. With years of warning, a small push is enough to "
              "turn a hit into a miss. NASA, the European Space Agency and others run planetary defense "
              "offices that plan for this.")

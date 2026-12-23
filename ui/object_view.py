@@ -14,7 +14,7 @@ import visibility
 
 from ui.size_picture import size_svg
 from ui.ai_ui import reading_level
-from ui.calendar import calendar_buttons
+from ui.calendar import alerts_button, calendar_buttons
 from ui.core import (
     VIEWS, go_to, km_text, load_ephemeris, load_history, load_names, load_object,
     load_sentry_object, m_text, moon_times, one_in, open_object, pass_table, ra_hms, shown_times,
@@ -166,6 +166,9 @@ def object_view():
     if obj.get("pha"):
         tags.append("Potentially hazardous")
     st.caption(" · ".join(t for t in tags if t))
+    if obj.get("pha"):
+        st.caption("Potentially hazardous is a label for asteroids about 140 m or larger whose orbits come "
+                   "within 7.5 million km of Earth's orbit. It is not a prediction of impact.")
 
     # what the answer needs: every pass, and impact risk
     now = pd.Timestamp.now(tz="UTC")
@@ -214,7 +217,11 @@ def object_view():
                                                   f"{hist.at[i, 'miss_ld']:.2f} × the Moon's distance")
         row = hist.loc[pick]
         row["name"] = short
-        calendar_buttons(row, key="obj_cal")
+        c1, c2 = st.columns([3, 1])
+        with c1:
+            calendar_buttons(row, key="obj_cal")
+        with c2:
+            alerts_button("obj_alerts")
         flyby_section(obj.get("spkid") or des, row)
         _sky_section(obj, des, row)
     _risk_section(summary, impacts, risk_error)
@@ -268,9 +275,6 @@ def _expert_section(obj, orbit, elements, phys, kind, des):
     if obj.get("neo"):
         notes.append("Near Earth object means its closest point to the Sun is within 1.3 AU, where "
                      "1 AU is Earth's average distance from the Sun, about 150 million km.")
-    if obj.get("pha"):
-        notes.append("Potentially hazardous is a label for asteroids about 140 m or larger whose orbits "
-                     "come within 7.5 million km of Earth's orbit. It is not a prediction of impact.")
     if any(notes):
         st.caption(" ".join(n for n in notes if n))
     arc = _num(orbit.get("data_arc"))
@@ -328,8 +332,13 @@ def _expert_section(obj, orbit, elements, phys, kind, des):
                    "of 0.017.")
 
 
+ESA_RISK_LIST = "https://neo.ssa.esa.int/risk-list"
+
+
 def _risk_section(summary, impacts, failed):
     st.subheader("Impact risk", anchor="risk")
+    st.caption(f"From JPL's Sentry system. The European Space Agency checks impact risk on its own, and "
+               f"its [risk list]({ESA_RISK_LIST}) is a second opinion.")
     if failed:
         st.warning(f"Could not reach JPL's Sentry system. {failed}")
     else:

@@ -303,10 +303,18 @@ def ra_hms(deg):
     return f"{int(h):02d}h {int(h % 1 * 60):02d}m"
 
 
+def feedback_url():
+    """Where "Send feedback" goes: a form set as FEEDBACK_URL in the app's secrets, or else
+    the repository's issue page, which needs a GitHub account."""
+    from ai.client import _secret
+    url = _secret("FEEDBACK_URL")
+    return url if url and url.startswith("https://") else f"{REPO_URL}/issues/new"
+
+
 def footer(fetched_at=None):
     st.divider()
     st.markdown(f"Built by [{AUTHOR}]({AUTHOR_URL}) · [Source code]({REPO_URL}) · "
-                "[About the data and privacy](?v=about)")
+                f"[About the data and privacy](?v=about) · **[Send feedback]({feedback_url()})**")
     when = f"Data retrieved {fetched_at:%Y-%m-%d %H:%M} UTC. " if fetched_at else ""
     st.caption(
         f"{when}Sources are JPL's close approach database, Sentry, Small-Body Database and "

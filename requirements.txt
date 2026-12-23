@@ -1,5 +1,5 @@
-# Streamlit Cloud restarts the app when this file changes. It does not reload ui/ modules on a
-# plain code push, so a push that changes ui/core.py or another shared module needs a restart.
+# Streamlit Cloud doesn't reload changed modules after a push. fresh_code.py handles that now,
+# so a code push no longer needs a restart.
 requests==2.34.2
 pandas==3.1.2
 plotly==7.2.0

@@ -44,7 +44,7 @@ def test_with_a_site_daylight_does_not_count():
     assert "*" not in set(obs["sun"])
 
 
-@pytest.mark.parametrize("mag,text", [(5, "naked eye"), (8, "Binoculars"), (11, "small telescope"),
+@pytest.mark.parametrize("mag,text", [(5, "naked eye"), (8, "Binoculars"), (11, "backyard telescope"),
                                       (17, "camera"), (21, "professional"), (np.nan, "no brightness")])
 def test_equipment(mag, text):
     assert text in visibility.equipment(mag)

@@ -146,6 +146,8 @@ def about_view(today):
         "it, under [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy). The app "
         "keeps answers in server memory for the rest of the day so repeat questions are free, and "
         "doesn't store who asked. Don't type personal details into it.\n\n"
+        "\"Send feedback\" opens a form or page on another site. What you write there goes to that "
+        "site, not to this app.\n\n"
         "The app is hosted on Streamlit Community Cloud, which keeps its own usage data under "
         "[Streamlit's privacy policy](https://streamlit.io/privacy-policy). Data requests go "
         "from the server to NASA and JPL, not from your browser.")

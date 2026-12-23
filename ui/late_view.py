@@ -54,7 +54,9 @@ def late_section(today):
         f"Another {same} were first seen the same day, and {week} less than a week ahead. Only "
         f"{n - after - same - week} were known more than a week before. Most of these are small, "
         "a few meters to a few tens of meters, and too faint to spot until they are very close. "
-        "None of them was a danger, but it shows how short the warning can be.")
+        "None of them was a danger, but it shows how short the warning can be. First seen means the "
+        "earliest image JPL uses, which can be an old archive image found after the discovery, so the "
+        "real number found after passing is probably a little higher.")
 
     chart = counts.rename_axis("found_when").reset_index(name="asteroids")
     fig = px.bar(chart, x="found_when", y="asteroids", text="asteroids",

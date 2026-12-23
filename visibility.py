@@ -106,7 +106,7 @@ def equipment(mag):
     if mag <= 9:
         return "Binoculars should show it."
     if mag <= 12:
-        return "A small telescope should show it."
+        return "A backyard telescope, about 8 inches (20 cm) or larger, should show it with a good star chart."
     if mag <= 15:
         return "A larger amateur telescope should show it."
     if mag <= 18:

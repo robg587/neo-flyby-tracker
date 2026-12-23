@@ -4,18 +4,22 @@ from datetime import date, timedelta
 
 import streamlit as st
 
-import neo
-from ai import client as ai_client
-from ui.safe_view import safe_view
-from ui.about_view import about_view
-from ui.ai_ui import ask_view
-from ui.core import (APP_NAME, DATED_VIEWS, MAX_DAYS, OLD_VIEWS, TZ, VIEW_HELP, VIEWS, footer, go_to, local_zone,
+import fresh_code
+fresh_code.check()        # before the project's own imports: picks up code changed by a deploy
+
+import neo  # noqa: E402
+from ai import client as ai_client  # noqa: E402
+from ui.safe_view import safe_view  # noqa: E402
+from ui.about_view import about_view  # noqa: E402
+from ui.ai_ui import ask_view  # noqa: E402
+from ui.core import (APP_NAME, DATED_VIEWS,  # noqa: E402
+                     MAX_DAYS, OLD_VIEWS, TZ, VIEW_HELP, VIEWS, footer, go_to, local_zone,
                      open_object)
-from ui.site_store import device_value
-from ui.famous_view import famous_view
-from ui.moon_view import moon_view
-from ui.object_view import object_view
-from ui.passes_view import passes_view
+from ui.site_store import device_value  # noqa: E402
+from ui.famous_view import famous_view  # noqa: E402
+from ui.moon_view import moon_view  # noqa: E402
+from ui.object_view import object_view  # noqa: E402
+from ui.passes_view import passes_view  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 

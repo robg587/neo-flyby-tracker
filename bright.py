@@ -12,9 +12,9 @@ import pandas as pd
 import jpl
 import visibility
 
-LIMIT_MAG = 12          # about what a small backyard telescope shows
+LIMIT_MAG = 12          # about what an 8 inch backyard telescope shows
 CANDIDATES = 10
-WORDS = {6: "the naked eye", 9: "binoculars", 12: "a small telescope"}
+WORDS = {6: "the naked eye", 9: "binoculars", 12: "a backyard telescope"}
 
 
 def best_case_mag(h, miss_km):
@@ -38,6 +38,17 @@ def window(eph, limit=LIMIT_MAG):
     return obs["time_utc"].min(), obs["time_utc"].max(), obs.loc[obs["mag"].idxmin()]
 
 
+def hemisphere(dec_deg):
+    """Where on Earth it's best seen, from its declination when brightest."""
+    if dec_deg is None or not np.isfinite(dec_deg):
+        return ""
+    if dec_deg >= 25:
+        return "Best seen from the Northern Hemisphere."
+    if dec_deg <= -25:
+        return "Best seen from the Southern Hemisphere."
+    return "It can be seen from most of the world."
+
+
 def bright_passes(today, days=60, session=None):
     """Passes in the next `days` days that get bright enough to see, brightest first."""
     df = jpl.build(jpl.fetch_close_approaches(today, today + timedelta(days=days), session))
@@ -59,5 +70,6 @@ def bright_passes(today, days=60, session=None):
         out.append({"des": r["des"], "name": r["name"], "first": first, "last": last,
                     "best_mag": float(best["mag"]), "best_time": best["time_utc"],
                     "needs": needs(float(best["mag"])), "miss_ld": r["miss_ld"],
+                    "where": hemisphere(float(best.get("dec_deg", np.nan))),
                     "size_best_m": r["size_best_m"], "approach_time": r["approach_time"]})
     return sorted(out, key=lambda b: b["best_mag"])

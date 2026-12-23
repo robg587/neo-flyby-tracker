@@ -1,11 +1,21 @@
 name: tests
 
+# Runs the tests on every push. On main, two more jobs follow once the tests pass. One moves
+# the live branch to this commit, so live only ever holds tested code. The other waits for
+# Streamlit Cloud to pick up the push and opens the live app in a browser, so a broken deploy
+# shows up within minutes, not at the next 6-hourly check. Streamlit deploys from main today. If
+# the app is ever redeployed from the live branch, untested code won't reach visitors at all.
+
 on:
   push:
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -21,3 +31,36 @@ jobs:
           cache: pip
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
+
+  live-branch:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git push --force origin HEAD:refs/heads/live
+
+  live-check:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Wait for Streamlit Cloud to pick up the push
+        run: sleep 120
+      - run: python scripts/app_check.py https://neo-flyby-tracker.streamlit.app
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-check-failure
+          path: app_check_failure.png
+          if-no-files-found: ignore

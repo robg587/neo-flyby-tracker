@@ -6,7 +6,7 @@ close passes made fresh from JPL each time.
 The calendar (passes.ics) and the RSS feed (passes.xml) list every pass in the next 60 days closer than the Moon, and any
 pass by an asteroid 100 m or larger within 10 times the Moon's distance. Calendar apps that
 subscribe to it re-read it about every 12 hours. Both also get an entry for each asteroid that
-gets bright enough to see in a small telescope or better, spanning the days it is that bright. Feed readers pick up a new item when a new pass
+gets bright enough to see in a backyard telescope or better, spanning the days it is that bright. Feed readers pick up a new item when a new pass
 enters the list, for example a small asteroid found a few days before it goes by.
 """
 import datetime as dt
@@ -50,9 +50,10 @@ def _esc(text):
 def _bright_words(b):
     title = f"{b['name']} is bright enough to see with {b['needs']}"
     url = f"{APP_URL}/?v=object&obj={quote(b['des'])}&pass={b['approach_time']:%Y-%m-%d}&jump=see"
-    desc = (f"Brightest about magnitude {b['best_mag']:.1f} on {b['best_time']:%b %d} (UTC). It's at least "
-            f"magnitude {bright.LIMIT_MAG} from {b['first']:%b %d} to {b['last']:%b %d}, while far enough "
-            f"from the Sun in the sky. Open its page with your location for where to look: {url}")
+    desc = (f"Brightest about magnitude {b['best_mag']:.1f} on {b['best_time']:%b %d} (UTC). It stays brighter "
+            f"than magnitude {bright.LIMIT_MAG} from {b['first']:%b %d} to {b['last']:%b %d}, while far enough "
+            f"from the Sun in the sky. {b.get('where', '')} Open its page with your location for where "
+            f"to look: {url}").replace("  ", " ")
     return title, desc, url
 
 

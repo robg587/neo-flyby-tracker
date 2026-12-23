@@ -56,13 +56,14 @@ def test_bright_asteroids_go_in_both_feeds():
     t = pd.Timestamp("2027-01-13 19:22", tz="UTC")
     b = {"des": "2027 AB", "name": "2027 AB", "first": pd.Timestamp("2027-01-11 04:00"),
          "last": pd.Timestamp("2027-01-14 20:00"), "best_mag": 8.6, "best_time": pd.Timestamp("2027-01-13 18:00"),
-         "needs": "binoculars", "miss_ld": 0.6, "size_best_m": 300.0, "approach_time": t}
+         "needs": "binoculars", "miss_ld": 0.6, "where": "Best seen from the Southern Hemisphere.", "size_best_m": 300.0, "approach_time": t}
     now = dt.datetime(2026, 12, 19, tzinfo=dt.timezone.utc)
     empty = pd.DataFrame(columns=["des", "name", "approach_utc", "approach_time", "miss_km", "miss_ld",
                                   "size_best_m", "time_sigma", "first_obs"])
     ics = build_site.calendar(empty, now, [b]).replace("\r\n ", "")
     assert "DTSTART;VALUE=DATE:20270111" in ics and "DTEND;VALUE=DATE:20270115" in ics
     assert "SUMMARY:2027 AB is bright enough to see with binoculars" in ics
+    assert "Best seen from the Southern Hemisphere." in ics.replace("\\,", ",")
     item = ET.fromstring(build_site.rss(empty, now, [b])).find("./channel/item")
     assert item.find("guid").text == "bright-2027AB-20270113"
     assert "jump=see" in item.find("link").text
@@ -76,3 +77,5 @@ def test_bright_window_and_gear():
     assert (first.day, last.day, best["mag"]) == (11, 12, 8.7)      # the day 30° from the Sun is left out
     assert bright.needs(8.7) == "binoculars" and bright.needs(5) == "the naked eye"
     assert bright.window(eph.assign(mag=14.0)) is None
+    assert "Southern" in bright.hemisphere(-40) and "Northern" in bright.hemisphere(30)
+    assert "most of the world" in bright.hemisphere(5) and bright.hemisphere(float("nan")) == ""

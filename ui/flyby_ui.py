@@ -163,6 +163,82 @@ def flyby_figure(path, miss_km, name, extent=None, height=620, lo_km=None, hi_km
     return fig
 
 
+MOON_GRAY, MOON_EDGE = "#bdbdbd", "#616161"
+
+
+def moon_on_circle(moon):
+    """The Moon turned flat onto the flyby plane at its true distance from Earth, so it travels
+    around the Moon's distance circle. A plain projection squashed its orbit, and seen edge-on the
+    Moon seemed to pass through Earth."""
+    m = moon.copy()
+    flat = np.hypot(m["u"], m["v"]).replace(0, np.nan)
+    true = np.sqrt(m["x"] ** 2 + m["y"] ** 2 + m["z"] ** 2)
+    m["u"], m["v"] = (m["u"] / flat * true).fillna(0.0), (m["v"] / flat * true).fillna(0.0)
+    return m
+
+
+def moon_in_view(u, v, extent):
+    return abs(u) <= 0.95 * extent and abs(v) <= 0.95 * extent
+
+
+def moon_path_trace(moon, extent, rows=None):
+    """The Moon's own path over the pass, faint, only where it's on the chart."""
+    m = moon if rows is None else moon.iloc[rows]
+    keep = [moon_in_view(a, b, extent) for a, b in zip(m["u"], m["v"])]
+    if not any(keep):
+        return None
+    return go.Scatter(x=m["u"].where(keep), y=m["v"].where(keep), mode="lines", hoverinfo="skip",
+                      showlegend=False, line=dict(color=MOON_GRAY, width=1.5), connectgaps=False)
+
+
+def moon_traces(moon, k, extent, legend=False):
+    """The Moon at row k, as two traces that keep their places from frame to frame. On the chart
+    it's a gray dot. Off the chart, the dot is hidden and an arrow at the edge points toward it,
+    labeled with its distance from Earth."""
+    mu, mv = float(moon["u"].iloc[k]), float(moon["v"].iloc[k])
+    if moon_in_view(mu, mv, extent):
+        dot = go.Scatter(x=[mu], y=[mv], mode="markers+text", text=["Moon"], textposition="top center",
+                         textfont=dict(size=11, color="#8a8a8a"), hoverinfo="skip", name="Moon", showlegend=legend,
+                         marker=dict(size=MOON_PX + 2, color=MOON_GRAY, line=dict(color=MOON_EDGE, width=1)))
+        edge = go.Scatter(x=[None], y=[None], mode="markers+text", text=[""], hoverinfo="skip",
+                          showlegend=False, marker=dict(symbol="arrow", size=13, color=MOON_GRAY))
+        return [dot, edge]
+    s = 0.9 * extent / max(abs(mu), abs(mv))
+    ex, ey = mu * s, mv * s
+    angle = float(np.degrees(np.arctan2(mu, mv)))       # plotly turns markers clockwise from up
+    if abs(ey) >= abs(ex):           # top or bottom edge: the label sits beside the arrow, toward the middle
+        side = "middle left" if ex > 0 else "middle right"
+    else:                            # left or right edge: the label sits inside, above the arrow
+        side = "top left" if ex > 0 else "top right"
+    dot = go.Scatter(x=[None], y=[None], mode="markers+text", text=[""], hoverinfo="skip", name="Moon",
+                     showlegend=legend, marker=dict(size=MOON_PX + 2, color=MOON_GRAY, line=dict(color=MOON_EDGE, width=1)))
+    edge = go.Scatter(x=[ex], y=[ey], mode="markers+text", hoverinfo="skip", showlegend=False,
+                      text=[f"Moon this way<br>{whole_dist(float(np.hypot(mu, mv)))} from Earth"],
+                      textposition=side,
+                      textfont=dict(size=11, color="#8a8a8a"),
+                      marker=dict(symbol="arrow", size=13, angle=angle, color=MOON_GRAY,
+                                  line=dict(color=MOON_EDGE, width=1)))
+    return [dot, edge]
+
+
+def moon_gap_km(path, moon, k):
+    """The real distance between the object and the Moon at row k, in 3D."""
+    a = path[["x", "y", "z"]].iloc[k].to_numpy(dtype=float)
+    b = moon[["x", "y", "z"]].iloc[k].to_numpy(dtype=float)
+    return float(np.linalg.norm(a - b))
+
+
+def moon_words(path, moon, extent, i_ca):
+    """A sentence or two on the Moon in the animation."""
+    mu, mv = float(moon["u"].iloc[i_ca]), float(moon["v"].iloc[i_ca])
+    where = ("The gray dot is the Moon, moving along its own orbit while the asteroid passes." if
+             moon_in_view(mu, mv, extent) else
+             "The Moon is off this chart. The gray arrow at the edge points to where it is, and moves as it does.")
+    return (f" {where} At closest approach the asteroid is {whole_dist(moon_gap_km(path, moon, i_ca))} "
+            "from the Moon. Positions are from JPL Horizons. The Moon is drawn at its true distance from "
+            "Earth, turned flat onto the asteroid's plane, so it can look closer to the path than it really is.")
+
+
 def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
     """The pass played out: a moving dot with a trail and a clock, and the Moon where it
     really was, laid onto the same plane. Plotly runs the frames in the browser."""
@@ -190,8 +266,10 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
                              line=dict(color="#d62728", width=1, dash="dot"), hoverinfo="skip"))
     show_moon = moon is not None and len(moon) == len(path)
     if show_moon:
-        fig.add_trace(go.Scatter(x=moon["u"], y=moon["v"], mode="lines", name="Moon's path",
-                                 line=dict(color="#7f7f7f", width=1), hoverinfo="skip"))
+        moon = moon.reset_index(drop=True)
+        trail = moon_path_trace(moon, extent)
+        if trail is not None:
+            fig.add_trace(trail.update(name="Moon's path", showlegend=True))
 
     def moving(k):
         """The traces that change from frame to frame: trail, dot, and the Moon."""
@@ -201,9 +279,7 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
                           marker=dict(size=OBJECT_PX, color="#d62728", line=dict(color="white", width=1)),
                           name=name, showlegend=False, hoverinfo="skip")]
         if show_moon:
-            out.append(go.Scatter(x=[moon["u"].iloc[k]], y=[moon["v"].iloc[k]], mode="markers",
-                                  marker=dict(size=MOON_PX, color="#bdbdbd", line=dict(color="#616161", width=1)),
-                                  name="Moon", hoverinfo="skip"))
+            out += moon_traces(moon, k, extent, legend=True)
         return out + [clock(k)]
 
     def clock(k):
@@ -263,13 +339,19 @@ def home_extent(miss_km, path=None):
     return extent
 
 
-def home_animation(path, miss_km, name, extent, height=560):
+def home_animation(path, miss_km, name, extent, height=560, moon=None):
     """The home page's flyby: a picture more than a graph. Labels sit on the chart, a line
     shows the closest approach, a scale bar replaces the axes, and only the part of the path
     inside the view is played."""
+    attrs = path.attrs
     path = path.reset_index(drop=True)
+    path.attrs = attrs
     i_ca = int(path.attrs["ca_index"])
     ca_time = path["time_tdb"].iloc[i_ca]
+    if moon is not None and len(moon) != len(path):
+        moon = None
+    if moon is not None:
+        moon = moon.reset_index(drop=True)
     tdb = path["time_tdb"].dt.tz_localize("UTC")
     clock_times, clock_zone = shown_times(jpl.tdb_to_utc(tdb).reset_index(drop=True), tdb)
     secs = (path["time_tdb"] - ca_time).dt.total_seconds()
@@ -332,6 +414,10 @@ def home_animation(path, miss_km, name, extent, height=560):
     # the whole path, faint, so you can see where it is going
     fig.add_trace(go.Scatter(x=seen["u"], y=seen["v"], mode="lines", hoverinfo="skip", showlegend=False,
                              line=dict(color="#d62728", width=1, dash="dot"), opacity=0.5))
+    if moon is not None:
+        trail = moon_path_trace(moon, extent, rows=list(range(first, last + 1)))
+        if trail is not None:
+            fig.add_trace(trail)
 
     # scale bar in a quiet corner
     length = _nice_length(to_dist(0.5 * extent))       # in the reader's unit
@@ -359,7 +445,7 @@ def home_animation(path, miss_km, name, extent, height=560):
                            showlegend=False, textfont=dict(size=13),
                            text=[f"<b>{name}</b> · {clock_times.iloc[k]:%b %d, %H:%M} {clock_zone}<br>{when}<br>"
                                  f"{whole_dist(path['dist_km'].iloc[k])} away · {speed_text(path['speed_kms'].iloc[k])}"])
-        return [trail, dot, clock]
+        return [trail, dot] + (moon_traces(moon, k, extent) if moon is not None else []) + [clock]
 
     base = len(fig.data)
     for tr in moving(first):
@@ -384,7 +470,8 @@ def home_animation(path, miss_km, name, extent, height=560):
                                   args=[[str(k)], dict(frame=dict(duration=0, redraw=False),
                                                        mode="immediate")]) for k in idx])],
         height=height, margin=dict(t=10, b=100, l=10, r=10), showlegend=False,
-        uirevision="flyby", meta={"earth_enlarged": earth_enlarged(extent)})
+        uirevision="flyby", meta={"earth_enlarged": earth_enlarged(extent),
+                                  "moon": moon_words(path, moon, extent, i_ca) if moon is not None else ""})
     for set_axis in (fig.update_xaxes, fig.update_yaxes):
         set_axis(range=[-extent, extent], visible=False, constrain="domain")
     fig.update_yaxes(scaleanchor="x", scaleratio=1)
@@ -480,23 +567,27 @@ def flyby_section(spkid, row):
     st.markdown("**Watch it go by**")
     center = row["approach_time"].tz_localize(None).to_pydatetime()
     if miss_km < LD_KM and near is not None and not near.empty:
-        # the close up: the Moon is far off this scale, so it is left out
-        fig = flyby_animation(near, miss_km, name, extent=zoom)
+        # the close up: the Moon is usually off this scale, so an arrow at the edge points to it
+        try:
+            moon = moon_on_circle(flyby.project(load_moon(center, 1.6 * zoom / max(speed, 0.5)), near))
+        except Exception:
+            moon = None
+        fig = flyby_animation(near, miss_km, name, moon=moon, extent=zoom)
         st.plotly_chart(fig, width="stretch")
-        st.caption("The close up, played out. Press Play or drag the slider. " + scale_words(fig))
+        note = moon_words(near, moon, zoom, near.attrs["ca_index"]) if moon is not None and len(moon) == len(near) else ""
+        st.caption("The close up, played out. Press Play or drag the slider. " + scale_words(fig, "gray dot" in note) + note)
     else:
         try:
-            moon = flyby.project(load_moon(center, half), path)
+            moon = moon_on_circle(flyby.project(load_moon(center, half), path))
         except Exception:
             moon = None
         fig = flyby_animation(path, miss_km, name, moon=moon)
         st.plotly_chart(fig, width="stretch")
-        moon_note = " " + scale_words(fig, moon is not None)
-        if moon is not None:
-            tilt = float(moon["off_plane_km"].median())
-            moon_note += (" The gray dot is the Moon where it really was at each moment, from JPL "
-                         "Horizons. It is drawn flat onto the same plane, so it can look closer to the "
-                         f"path than it was. It sat about {whole_dist(tilt)} above or below that plane.")
+        moon_note = ""
+        if moon is not None and len(moon) == len(path):
+            extent = max(path["u"].abs().max(), path["v"].abs().max()) * 1.08
+            moon_note = moon_words(path, moon, extent, path.attrs["ca_index"])
+        moon_note = " " + scale_words(fig, "gray dot" in moon_note) + moon_note
         st.caption("Press Play or drag the slider." + moon_note)
     future = row["approach_utc"] > pd.Timestamp.now(tz="UTC")
     st.caption(("Predicted" if future else "Computed") + " from JPL's current orbit for this "
@@ -520,10 +611,15 @@ def _home_figure(des, center, miss_km, speed, name, tz_key, version=None):
     Building it takes most of a visit's server time, so this keeps busy hours cheap.
     tz_key is only part of the cache key: the clock reads the zone and units from the session."""
     if miss_km < LD_KM:
-        path = load_flyby(jpl.horizons_id(des), center, 1.6 * home_extent(miss_km) / max(speed, 0.5))
+        half = 1.6 * home_extent(miss_km) / max(speed, 0.5)
     else:
-        path = load_flyby(jpl.horizons_id(des), center, flyby.half_span_seconds(miss_km, speed))
-    return _locked(home_animation(path, miss_km, name, home_extent(miss_km, path))), path
+        half = flyby.half_span_seconds(miss_km, speed)
+    path = load_flyby(jpl.horizons_id(des), center, half)
+    try:
+        moon = moon_on_circle(flyby.project(load_moon(center, half), path))
+    except Exception:
+        moon = None                      # the pass still plays without the Moon
+    return _locked(home_animation(path, miss_km, name, home_extent(miss_km, path), moon=moon)), path
 
 
 def _locked(fig):
@@ -558,7 +654,8 @@ def home_flyby(row):
         why = (f" Earth's gravity bends its path by about {bend:.0f}° as it goes by." if bend >= 1 else
                " It moves too fast for Earth's gravity to bend its path much.")
     st.caption("It plays once on its own. Press Play to watch it again. You're looking down on its path, with Earth at the "
-               "center. " + scale_words(fig) + " The path is predicted from JPL's current orbit." + why)
+               "center. " + scale_words(fig, "gray dot" in fig.layout.meta.get("moon", "")) + " The path is predicted from JPL's "
+               "current orbit." + why + fig.layout.meta.get("moon", ""))
 
 
 @st.cache_data(max_entries=64, ttl=3600, show_spinner=False)
