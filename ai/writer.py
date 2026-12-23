@@ -1,5 +1,5 @@
-"""Short texts the app writes on its own from JPL facts: the daily summary, an asteroid page at
-three reading levels, and chart descriptions for screen readers.
+"""Short texts the app writes on its own from JPL facts: an asteroid page at two more reading
+levels, and chart descriptions for screen readers.
 
 Each returns the text, or None when the AI is off, fails, or writes a number that isn't in the
 facts. The page then shows its plain, code-written version instead, so nothing breaks without AI.
@@ -17,14 +17,6 @@ Don't do arithmetic that makes new numbers. If a fact is missing, leave it out.
 - On impact risk, say only what the facts say. Never add odds or scenarios of your own.
 - No headings, lists or markdown. No greetings. No hype words like "incredible" or "terrifying". \
 No exclamation marks."""
-
-SUMMARY_SYSTEM = f"""You write the short daily note at the top of a website that tracks asteroids \
-passing Earth, from NASA JPL's data. Two or three plain sentences, under 70 words, for a general \
-reader. Say how many objects pass in the next seven days, name the next one and the closest one with \
-their distances, and say whether any comes closer than the Moon. End with one calm line on risk from \
-the impact risk facts, if they're given.
-
-{RULES}"""
 
 LEVELS = {
     "kids": "a curious 10-year-old. Short sentences and everyday words. Compare sizes and distances "
@@ -76,10 +68,6 @@ def _write(feature, system, facts, api=None):
         ai.log.warning("ai %s: numbers not in the facts: %s", feature, bad)
         return None
     return text
-
-
-def daily_summary(facts, api=None):
-    return _write("summary", SUMMARY_SYSTEM, facts, api)
 
 
 def explain(facts, level, api=None):

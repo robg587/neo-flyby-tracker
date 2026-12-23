@@ -27,7 +27,8 @@ LD_KM = neo.LUNAR_DISTANCE_KM
 CHECK_BEFORE_DAYS, CHECK_AFTER_DAYS = 28, 27
 # The menu. An asteroid's own page ("object") is reached by search or by clicking, not from here.
 VIEWS = {"next": "This week", "table": "All passes", "moon": "Near the Moon",
-         "late": "Late discoveries", "famous": "Famous flybys", "sky": "Sky watching", "ask": "Ask", "about": "About"}
+         "late": "Late discoveries", "famous": "Famous flybys", "sky": "Sky watching", "safe": "Are we safe?", "ask": "Ask",
+         "about": "About"}
 VIEW_HELP = {
     "next": "What's passing Earth in the next 7 days, or the dates you pick, with the closest one played out.",
     "table": "Every asteroid and comet passing in the dates you pick, as a table you can sort or as charts.",
@@ -35,6 +36,7 @@ VIEW_HELP = {
     "late": "How many close passes in the last year were only spotted after they had gone by.",
     "famous": "A few flybys worth knowing about, past and future, each with its own page.",
     "sky": "The brightest asteroids passing in the next 30 days, and what you'd need to see each one.",
+    "safe": "How asteroids are found, how the risk is checked, and what could be done about one.",
     "ask": "Ask a question in your own words, or check a news headline against JPL's numbers.",
     "about": "Where the data comes from, today's cross-check, every term explained, and privacy.",
 }
@@ -65,6 +67,11 @@ def load_removed():
 @st.cache_data(ttl=24 * 3600, show_spinner="Asking JPL for the hazardous asteroid list...")
 def load_hazardous():
     return jpl.fetch_hazardous()
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner="Asking JPL how many asteroids are known...")
+def load_counts():
+    return jpl.count_neos()
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Asking JPL for measured albedos...")
@@ -368,6 +375,7 @@ def go_to(view):
     ss = st.session_state
     ss["view"] = view
     ss["nav"] = view
+    ss["more_open"] = False
 
 
 FILTER_DEFAULTS = {"haz": False, "sentry": False, "maxld": 0.0, "minm": 0.0}

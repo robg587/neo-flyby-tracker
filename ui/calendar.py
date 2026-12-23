@@ -7,7 +7,10 @@ import streamlit as st
 
 from ui.core import APP_URL, km_text, moon_times, size_words
 
-FEED = "webcal://robg587.github.io/neo-flyby-tracker/passes.ics"
+SITE = "robg587.github.io/neo-flyby-tracker"
+FEED = f"webcal://{SITE}/passes.ics"
+RSS = f"https://{SITE}/passes.xml"
+GOOGLE_SUBSCRIBE = "https://calendar.google.com/calendar/r?" + urlencode({"cid": f"webcal://{SITE}/passes.ics"})
 
 
 def _esc(text):
@@ -76,3 +79,17 @@ def calendar_buttons(row, key):
         st.caption(f"Want every close pass added for you? [Subscribe to the calendar]({FEED}). It "
                    "adds passes closer than the Moon, and big ones within 10 times its distance, "
                    "and updates once a day.")
+
+
+def alerts_button(key):
+    """Ways to hear about close passes without coming back to check."""
+    with st.popover("Get alerts", icon=":material/notifications:"):
+        st.markdown("**Hear about close passes without checking back.**")
+        st.caption("You get each pass closer than the Moon, and each asteroid 100 m or wider passing "
+                   "within 10 times the Moon's distance, over the next 60 days. Passes found late are "
+                   "added the day JPL lists them. Updated once a day. Nothing in it is a threat.")
+        st.link_button("Apple Calendar or Outlook", FEED, icon=":material/calendar_month:", width="stretch")
+        st.link_button("Google Calendar", GOOGLE_SUBSCRIBE, icon=":material/event:", width="stretch")
+        st.link_button("RSS feed reader", RSS, icon=":material/rss_feed:", width="stretch")
+        st.caption("Calendars add each pass as an event. To get a reminder, turn on alerts for this "
+                   "calendar in your calendar app's settings. Feed readers show each new pass as a new item.")

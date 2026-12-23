@@ -16,7 +16,7 @@ Try this. Change the reading level prompt for kids in `ai/writer.py`, run it on 
 
 Tool use lets the model ask your code for data. The model picks the tool and the inputs. Your code runs it and sends the result back. The loop repeats until the model has what it needs.
 
-Read `TOOLS` and `_loop` in `ai/ask.py`. The three tools call the same JPL functions the rest of the app uses. The loop stops after five rounds so a confused model can't run up a bill. Bad inputs go back to the model as an error it can fix, not as a crash.
+Read `TOOLS` and `_loop` in `ai/ask.py`. The four tools call the same JPL functions the rest of the app uses. The loop stops after five rounds so a confused model can't run up a bill. Bad inputs go back to the model as an error it can fix, not as a crash.
 
 Try this. Add a fourth tool, maybe one that lists passes near the Moon using `jpl.fetch_close_approaches(..., body="Moon")`. Write its description carefully. The model only knows what the description tells it.
 
@@ -24,7 +24,7 @@ Try this. Add a fourth tool, maybe one that lists passes near the Moon using `jp
 
 Sometimes you need data back, not prose. Structured output makes the model fill in a JSON schema you define.
 
-Read `EXTRACT_SCHEMA` in `ai/hype.py`. The hype check asks the model to pull claims out of a headline into fixed fields. Then plain code compares those fields with JPL. The model never decides whether a claim is true. Code does.
+Read `TOOL` and `CLAIM_SCHEMA` in `ai/hype.py`. The headline check is a tool in the Ask loop. Its input schema makes the model pull claims out of a headline into fixed fields. Then plain code compares those fields with JPL. The model never decides whether a claim is true. Code does.
 
 Try this. Add a claim kind for "visible to the naked eye" and compare it with the brightness data that Sky watching already uses.
 
@@ -48,7 +48,7 @@ Try this. Run it once with `python scripts/eval_ai.py` and save the score. Chang
 
 The app pays for every request, so cost control is part of the design.
 
-Read `ai/client.py`. There's a daily limit shared by all visitors and a separate one for text the app writes on its own. There's a per-visit limit, and answers are saved for the day so a repeated question costs nothing. Requests use low effort, since these are short answers. Ask turns on prompt caching, so the system prompt and tool list are billed at a tenth of the price after the first request. The daily note is written once a day for everyone.
+Read `ai/client.py`. There's a daily limit shared by all visitors and a separate one for text the app writes on its own. There's a per-visit limit, and answers are saved for the day so a repeated question costs nothing. Requests use low effort, since these are short answers. Ask turns on prompt caching, so the system prompt and tool list are billed at a tenth of the price after the first request.
 
 Try this. After a week live, read the token totals in the app's logs (search for "ai ask:") and work out the cost per question. Then try a cheaper model on the eval and see if the score holds.
 

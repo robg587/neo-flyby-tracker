@@ -2,7 +2,6 @@
 import math
 from datetime import datetime, timezone
 
-import pandas as pd
 
 import jpl
 import neo
@@ -143,25 +142,6 @@ def pass_facts(row):
                                                  _round(_num(row.get("diameter_max_m")))]
         out["size_comparison"] = jpl.size_comparison(size)
     return out
-
-
-def week_facts(df, sentry, today):
-    """What the daily summary may say about the next seven days."""
-    future = df[df["approach_utc"] >= pd.Timestamp.now(tz="UTC")].sort_values("approach_utc")
-    facts = {"today_utc": f"{today:%Y-%m-%d}", "passes_in_next_7_days": int(len(future)),
-             "closer_than_the_moon": int((future["miss_ld"] < 1).sum())}
-    if not future.empty:
-        facts["next"] = pass_facts(future.iloc[0])
-        facts["closest"] = pass_facts(future.loc[future["miss_km"].idxmin()])
-        sized = future[future["size_best_m"].notna()]
-        if not sized.empty:
-            facts["largest"] = pass_facts(sized.loc[sized["size_best_m"].idxmax()])
-    if sentry is not None and "torino_max" in sentry:
-        top = pd.to_numeric(sentry["torino_max"], errors="coerce").max()
-        facts["impact_risk_list"] = {"objects": int(len(sentry)),
-                                     "highest_torino_rating": None if pd.isna(top) else int(top),
-                                     "torino_meaning": "0 means no hazard; the scale runs 0 to 10."}
-    return facts
 
 
 def flyby_facts(path, row, name):

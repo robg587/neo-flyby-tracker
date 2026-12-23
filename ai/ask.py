@@ -1,6 +1,6 @@
-"""Ask: plain questions about asteroids, answered from live JPL data.
+"""Ask: plain questions about asteroids, or a pasted headline to check, answered from live JPL data.
 
-The model gets three tools that call JPL through the same functions the app uses. It decides
+The model gets four tools that call JPL through the same functions the app uses. It decides
 which to call and with what, the code runs them, and the answer is checked so every number in
 it came from a tool result. This is a manual tool loop, kept short: at most MAX_ROUNDS calls.
 """
@@ -11,16 +11,18 @@ import pandas as pd
 import jpl
 from ai import client as ai
 from ai import facts as F
+from ai import hype
 from ai.grounding import numbers_in, unsupported
 
 MAX_ROUNDS = 5
-MAX_QUESTION_CHARS = 300
+MAX_QUESTION_CHARS = 600
 MAX_SPAN_DAYS = 366
 EFFORT = "low"
 NOT_SURE = "I couldn't answer that from JPL's data."
 
 SYSTEM = """You answer questions from the public about asteroids and comets that pass near Earth, \
-for a free website that shows NASA JPL's data.
+for a free website that shows NASA JPL's data. Visitors either ask a question or paste a news \
+headline or claim to check.
 
 Use the tools to get JPL's data, and answer only from what the tools return. Do not use your own \
 knowledge for any number, date, size, distance or risk, even if you think you know it. If the tools \
@@ -31,6 +33,9 @@ Tools
 "closest", "biggest", "how many" and similar.
 - object_info gives everything JPL has on one object, by name or designation.
 - impact_risk_list gives the objects on JPL's Sentry list with the highest impact odds.
+- check_claims checks a pasted headline or claim against JPL. Use it whenever the visitor gives \
+you news text or a claim rather than a question. Its verdicts are final: explain them, never change \
+them. Say what the text gets right and wrong, quoting JPL's numbers, and keep a calm tone.
 
 How to write
 - Plain words for someone with no science background. Two to five short sentences, under 110 words.
@@ -192,7 +197,9 @@ def impact_risk_list(limit=5, sort_by="probability", load=None):
                          "years_with_possible_impacts": r["impact_years"]} for _, r in s.iterrows()]}
 
 
-RUNNERS = {"find_passes": find_passes, "object_info": object_info, "impact_risk_list": impact_risk_list}
+TOOLS.append(hype.TOOL)
+RUNNERS = {"find_passes": find_passes, "object_info": object_info, "impact_risk_list": impact_risk_list,
+           "check_claims": lambda **a: hype.check_claims(**a)}
 
 
 def run_tool(name, args):
@@ -205,7 +212,7 @@ def run_tool(name, args):
         return f"Unknown inputs: {', '.join(sorted(set(args) - allowed))}.", True
     try:
         return RUNNERS[name](**args), False
-    except (ToolInputError, TypeError) as e:
+    except (ValueError, TypeError) as e:
         return f"Bad input: {e}", True
     except Exception as e:
         ai.log.warning("tool %s failed: %s", name, e)

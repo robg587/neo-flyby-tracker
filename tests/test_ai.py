@@ -1,6 +1,5 @@
 """The AI features, with a fake Claude client: no network and no cost. The live model is checked
 separately with scripts/eval_ai.py."""
-import json
 from datetime import date
 from types import SimpleNamespace as NS
 
@@ -11,7 +10,7 @@ from ai import ask as ask_ai
 from ai import client as ai
 from ai import hype, writer
 from ai.grounding import numbers_in, unsupported
-from tests.test_app import run, text
+from tests.test_app import run
 
 
 # ---- a fake Messages API ------------------------------------------------------------------
@@ -193,34 +192,39 @@ def test_hype_closer_claim_is_overstated():
     assert c[0]["verdict"] == "over"
 
 
-def test_hype_check_end_to_end():
-    extracted = {"object_name": "Apophis", "claims": [claim("distance", "32,000 km", 32000, "km")]}
-    api = FakeAPI(say(json.dumps(extracted)),
+def test_headline_check_runs_inside_ask(monkeypatch):
+    """A pasted headline: the model fills in check_claims, code decides, the model explains."""
+    monkeypatch.setattr(hype.F, "object_facts", lambda n: (FACTS, None))
+    claims = [claim("distance", "just 32,000 km", 32000, "km")]
+    api = FakeAPI(use(("check_claims", {"object_name": "Apophis", "claims": claims})),
                   say("The headline says 32,000 km, but JPL puts the closest point at about 38,000 km."))
-    out = hype.check("Apophis to pass just 32,000 km from Earth", api=api, lookup=lambda n: (FACTS, None))
-    assert out["verdict"] == "Exaggerated" and out["explanation"].startswith("The headline")
-    assert api.calls[0]["output_config"]["format"]["type"] == "json_schema"
+    out = ask_ai.ask("Apophis to pass just 32,000 km from Earth", api=api)
+    check = out["evidence"][0]
+    assert check["headline_check"] and check["verdict"] == "Exaggerated"
+    assert check["checks"][0]["verdict"] == "Overstated"
+    assert out["answer"].startswith("The headline")
 
 
-def test_hype_check_drops_an_explanation_with_made_up_numbers():
-    extracted = {"object_name": "Apophis", "claims": [claim("distance", "32,000 km", 32000, "km")]}
-    api = FakeAPI(say(json.dumps(extracted)), say("JPL says 45,000 km."))
-    out = hype.check("Apophis to pass 32,000 km away", api=api, lookup=lambda n: (FACTS, None))
-    assert out["explanation"] is None and out["checks"][0]["verdict"] == "over"
+def test_headline_explanation_with_made_up_numbers_is_hidden_but_verdicts_stay(monkeypatch):
+    monkeypatch.setattr(hype.F, "object_facts", lambda n: (FACTS, None))
+    api = FakeAPI(use(("check_claims", {"object_name": "Apophis", "claims": [claim("distance", "32,000 km", 32000, "km")]})),
+                  say("JPL says 45,000 km."))
+    out = ask_ai.ask("Apophis to pass 32,000 km away", api=api)
+    assert out["answer"] is None and out["evidence"][0]["verdict"] == "Exaggerated"
 
 
-def test_hype_check_without_a_name():
-    api = FakeAPI(say(json.dumps({"object_name": None, "claims": []})))
-    out = hype.check("Huge space rock heading our way", api=api)
-    assert out["verdict"] == "Can't check" and len(api.calls) == 1
+def test_headline_without_a_name_or_bad_claims():
+    assert hype.check_claims("", [])["verdict"] == "Can't check"
+    out, err = ask_ai.run_tool("check_claims", {"object_name": "Apophis", "claims": [{"oops": 1}]})
+    assert err and "claims must be" in out
 
 
 # ---- texts the app writes on its own --------------------------------------------------------
 def test_writer_keeps_grounded_text_and_drops_the_rest(monkeypatch):
     monkeypatch.setattr(ai, "available", lambda: True)
     facts = {"passes_in_next_7_days": 14, "closest": {"distance_km": 210500}}
-    assert writer.daily_summary(facts, api=FakeAPI(say("Fourteen objects pass. The closest is 210,500 km away.")))
-    assert writer.daily_summary(facts, api=FakeAPI(say("The closest is 90,000 km away."))) is None
+    assert writer.explain(facts, "kids", api=FakeAPI(say("Fourteen objects pass. The closest is 210,500 km away.")))
+    assert writer.explain(facts, "expert", api=FakeAPI(say("The closest is 90,000 km away."))) is None
     assert writer.explain(facts, "kids", api=FakeAPI(say("", stop="max_tokens"))) is None
 
 
@@ -232,40 +236,13 @@ def ai_on(monkeypatch, reply):
     import ui.ai_ui as ui_ai
     monkeypatch.setattr(ui_ai, "_KEPT", {})
     monkeypatch.setattr(ui_ai, "_FAILED", {})
-    monkeypatch.setattr(ui_ai, "_RUNNING", set())
     return api
-
-
-def wait_for_note():
-    import time
-    import ui.ai_ui as ui_ai
-    for _ in range(100):
-        if not ui_ai._RUNNING:
-            return
-        time.sleep(0.05)
-
-
-def test_home_shows_the_daily_note(monkeypatch, tmp_path):
-    ai_on(monkeypatch, say("A few small asteroids pass this week, none of them a danger."))
-    at = run(monkeypatch, tmp_path)
-    assert not at.exception and "Today's note" not in text(at)     # written in the background
-    wait_for_note()
-    at.run()
-    assert "Today's note" in text(at)
-
-
-def test_home_leaves_out_a_note_that_fails_the_check(monkeypatch, tmp_path):
-    ai_on(monkeypatch, say("An asteroid passes 1,234,567 km away."))
-    at = run(monkeypatch, tmp_path)
-    wait_for_note()
-    at.run()
-    assert not at.exception and "Today's note" not in text(at)
 
 
 def test_no_ai_without_a_key(monkeypatch, tmp_path):
     monkeypatch.setattr(ai, "available", lambda: False)
     at = run(monkeypatch, tmp_path, params={"v": "object", "obj": "33342"})
-    assert not at.exception and "Today's note" not in text(at)
+    assert not at.exception
     assert not [s for s in at.get("button_group") if "Explain" in str(s)]
     at = run(monkeypatch, tmp_path, params={"v": "ask"})
     assert "turned off" in " ".join(i.value for i in at.info)
@@ -285,7 +262,7 @@ def test_ask_page_answers_an_example(monkeypatch, tmp_path):
     ai_on(monkeypatch, say("I only answer questions about objects passing Earth."))
     at = run(monkeypatch, tmp_path, params={"v": "ask"})
     assert not at.exception
-    next(b for b in at.button if b.label == ask_ai.MAX_QUESTION_CHARS or "highest impact" in b.label).click()
+    next(b for b in at.button if "Could Apophis" in b.label).click()
     at.run()
     assert not at.exception
     assert any("only answer questions" in m.value for m in at.markdown)
@@ -295,10 +272,10 @@ def test_ask_page_answers_an_example(monkeypatch, tmp_path):
 def test_each_request_counts_against_the_visit(monkeypatch, tmp_path):
     ai_on(monkeypatch, say("I only answer questions about objects passing Earth."))
     at = run(monkeypatch, tmp_path, params={"v": "ask"})
-    next(b for b in at.button if "highest impact" in b.label).click()
+    next(b for b in at.button if "Could Apophis" in b.label).click()
     at.run()
     assert at.session_state["ai_used"] == 1
-    next(b for b in at.button if "How big" in b.label).click()
+    next(b for b in at.button if "closest asteroid" in b.label).click()
     at.run()
     assert at.session_state["ai_used"] == 2
 
@@ -311,12 +288,12 @@ def test_full_names_become_search_names():
     assert jpl.search_name("2024 YR4") == "2024 YR4" and jpl.search_name("1P/Halley") == "1P/Halley"
 
 
-def test_hype_check_survives_jpl_being_down():
+def test_headline_check_survives_jpl_being_down(monkeypatch):
     def down(name):
         raise RuntimeError("JPL returned an error (503)")
-    api = FakeAPI(say(json.dumps({"object_name": "Apophis", "claims": []})))
-    with pytest.raises(ai.AIError, match="Couldn't reach JPL"):
-        hype.check("Apophis news", api=api, lookup=down)
+    monkeypatch.setattr(hype.F, "object_facts", down)
+    out, err = ask_ai.run_tool("check_claims", {"object_name": "Apophis", "claims": []})
+    assert err and "couldn't be loaded" in out
 
 
 def test_impact_list_gives_sizes_and_can_sort_by_palermo():
@@ -325,3 +302,18 @@ def test_impact_list_gives_sizes_and_can_sort_by_palermo():
     out = ask_ai.impact_risk_list(2, load=lambda: s)
     assert out["objects"][0]["designation"] == "tiny" and out["objects"][0]["estimated_diameter_m"] == 7
     assert ask_ai.impact_risk_list(2, sort_by="palermo", load=lambda: s)["objects"][0]["designation"] == "big"
+
+
+def test_ask_page_shows_a_headline_verdict(monkeypatch, tmp_path):
+    monkeypatch.setattr(hype.F, "object_facts", lambda n: (FACTS, None))
+    api = ai_on(monkeypatch, say("The headline makes it sound closer than JPL says."))
+    api.script = [use(("check_claims", {"object_name": "Apophis",
+                                        "claims": [claim("distance", "just 20,000 miles", 20000, "miles", "2029-04-13")]})),
+                  say("The headline makes it sound closer than JPL says.")]
+    at = run(monkeypatch, tmp_path, params={"v": "ask"})
+    next(b for b in at.button if b.label == "Check a headline").click()
+    at.run()
+    assert not at.exception
+    shown = " ".join(m.value for m in at.markdown)
+    assert "Verdict: Exaggerated" in shown and "Overstated" in shown
+    assert any(b.label.startswith("Open 99942 Apophis") for b in at.button)

@@ -386,7 +386,7 @@ def test_home_extent_frames_the_pass():
 def test_menu_names_and_old_links(monkeypatch, tmp_path):
     from ui.core import VIEW_HELP, VIEWS
     assert list(VIEWS.values()) == ["This week", "All passes", "Near the Moon", "Late discoveries",
-                                    "Famous flybys", "Sky watching", "Ask", "About"]
+                                    "Famous flybys", "Sky watching", "Are we safe?", "Ask", "About"]
     assert set(VIEW_HELP) == set(VIEWS)
     at = run(monkeypatch, tmp_path, params={"v": "charts"})         # Charts is now part of All passes
     assert at.session_state["view"] == "table" and at.session_state["layout"] == "charts"

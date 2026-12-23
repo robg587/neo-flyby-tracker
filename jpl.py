@@ -373,6 +373,19 @@ def _sbdb_query(params, session, label):
     return df
 
 
+def count_neos(session=None):
+    """How many near Earth asteroids JPL knows: all of them, those bright enough to be about
+    1 km or wider (H under 17.75) and those about 140 m or wider (H under 22). Sizes are judged
+    from brightness, as NASA's survey goals are."""
+    out = {}
+    for key, rule in (("all", None), ("km", "H|LT|17.75"), ("big", "H|LT|22")):
+        params = {"fields": "pdes", "sb-group": "neo", "sb-kind": "a", "limit": "1"}
+        if rule:
+            params["sb-cdata"] = json.dumps({"AND": [rule]})
+        out[key] = int(_get_json(SBDB_QUERY_URL, params, session, f"neo_count_{key}").get("count", 0))
+    return out
+
+
 def fetch_hazardous(session=None):
     """JPL's current list of potentially hazardous asteroids, as a set of full names."""
     df = _sbdb_query({"fields": "full_name", "sb-group": "pha"}, session, "pha")

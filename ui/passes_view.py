@@ -10,12 +10,11 @@ import jpl
 
 from ui.core import (
     BASIC_COLUMNS, ESTIMATED, FT_PER_M, HAZARD_COLORS, MEASURED, apply_filters, decorate, download,
-    filter_bar, footer, imperial, km_text, load_albedo, load_daily_check, load_hazardous,
+    filter_bar, footer, go_to, imperial, km_text, load_albedo, load_daily_check, load_hazardous,
     load_orbit_info, load_passes, load_removed, load_sentry, m_text, moon_times, open_object,
     optional, pass_table, safety_line, size_unit, size_words, warm_jpl_lists
 )
-from ui.calendar import calendar_buttons
-from ui.ai_ui import daily_note
+from ui.calendar import alerts_button, calendar_buttons
 from ui.flyby_ui import home_flyby
 
 
@@ -72,7 +71,10 @@ def passes_view(view, start, end, today):
         line = safety_line(sentry)
         if line:
             st.markdown("🛡️ " + line)
-        daily_note(today)
+        a1, a2, _ = st.columns([1, 1, 3])
+        with a1:
+            alerts_button("home_alerts")
+        a2.button("How do we know?", icon=":material/shield:", on_click=go_to, args=("safe",), key="home_safe")
         if not upcoming.empty:
             first, second = st.columns([1, 1], gap="large")
             with first:   # the flyby first, so phones show it near the top

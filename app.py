@@ -5,6 +5,8 @@ from datetime import date, timedelta
 import streamlit as st
 
 import neo
+from ai import client as ai_client
+from ui.safe_view import safe_view
 from ui.about_view import about_view
 from ui.ai_ui import ask_view
 from ui.core import (APP_NAME, DATED_VIEWS, MAX_DAYS, TZ, VIEW_HELP, VIEWS, footer, go_to, local_zone,
@@ -23,7 +25,10 @@ st.set_page_config(page_title=APP_NAME, page_icon="☄️", layout="wide", initi
 # On phones Streamlit stacks every column. Keep the four summary numbers in a 2 by 2 grid instead.
 st.html("""<style>
 .answer { font-size: 1.3rem; font-weight: 600; line-height: 1.45; margin: 0.25rem 0 0.75rem; }
+.st-key-nav_phone_box { display: none; }
 @media (max-width: 640px) {
+  .st-key-nav_wide { display: none; }
+  .st-key-nav_phone_box { display: block; }
   .st-key-summary [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: 0.5rem 1rem; }
   .st-key-summary [data-testid="stColumn"] { flex: 1 1 calc(50% - 1rem) !important;
                                              min-width: calc(50% - 1rem) !important; }
@@ -136,8 +141,32 @@ if not seen_intro and ss["view"] == "next":
         b2.button("Sky watching", on_click=go_to, args=("sky",), key="intro_sky")
         b3.button("Got it", type="primary", on_click=lambda: ss.update(intro_closed=True), key="intro_close")
 
-st.radio("View", list(VIEWS), format_func=VIEWS.get, key="nav", horizontal=True,
-         label_visibility="collapsed", on_change=_nav)
+# Wide screens get every page in one row. Phones get four choices and a More list, since a
+# row of nine wraps into a block that's hard to scan. CSS shows one menu or the other.
+with st.container(key="nav_wide"):
+    st.radio("View", list(VIEWS), format_func=VIEWS.get, key="nav", horizontal=True,
+             label_visibility="collapsed", on_change=_nav)
+phone_main = ["next", "safe", "ask" if ai_client.available() else "sky", "more"]
+phone_more = [v for v in VIEWS if v not in phone_main]
+ss["nav_phone"] = ("more" if ss.get("more_open") or ss["view"] in phone_more else
+                   ss["view"] if ss["view"] in phone_main else None)
+ss["nav_more"] = ss["view"] if ss["view"] in phone_more else None
+
+
+def _nav_phone():
+    if ss["nav_phone"] == "more":
+        ss["more_open"] = True
+    elif ss["nav_phone"]:
+        go_to(ss["nav_phone"])
+
+
+with st.container(key="nav_phone_box"):
+    st.segmented_control("Pages", phone_main, key="nav_phone", width="stretch", label_visibility="collapsed",
+                         format_func=lambda v: "More" if v == "more" else VIEWS[v], on_change=_nav_phone)
+    if ss["nav_phone"] == "more":
+        st.selectbox("More pages", phone_more, key="nav_more", format_func=VIEWS.get, index=None,
+                     placeholder="Pick a page", label_visibility="collapsed",
+                     on_change=lambda: ss["nav_more"] and go_to(ss["nav_more"]))
 view = ss["view"]
 if view in VIEW_HELP:
     st.caption(VIEW_HELP[view])
@@ -177,6 +206,8 @@ if view == "object":
     object_view()
 elif view == "about":
     about_view(today)
+elif view == "safe":
+    safe_view()
 elif view == "ask":
     ask_view()
 elif view == "famous":

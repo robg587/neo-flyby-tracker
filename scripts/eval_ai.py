@@ -25,7 +25,6 @@ sys.path.insert(0, str(ROOT))
 from ai import ask as ask_ai     # noqa: E402
 from ai import client as ai      # noqa: E402
 from ai import facts as F        # noqa: E402
-from ai import hype              # noqa: E402
 
 # US dollars per million tokens, input and output, for the cost line
 PRICES = {"claude-opus-5-6": (4.0, 20.0), "claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-6": (2.0, 10.0),
@@ -70,7 +69,7 @@ ASK_CASES = [
 HYPE_CASES = [
     ("hype_apophis_close", "Apophis will skim past Earth at just 20,000 miles in April 2029", "Exaggerated"),
     ("hype_apophis_right", "Apophis passes about 38,000 km from Earth on April 13, 2029", "Accurate"),
-    ("hype_no_name", "Huge space rock heading our way, scientists say", "Can't check"),
+    ("hype_could_hit", "Apophis could slam into Earth in 2029, scientists warn", "Exaggerated"),
 ]
 
 
@@ -100,14 +99,16 @@ def main():
         if args.only not in name:
             continue
         try:
-            out = hype.check(text)
-            ok = out["verdict"] == want
+            out = ask_ai.ask(text)
+            checks = [ev for ev in out["evidence"] if ev.get("headline_check") or "reason" in ev]
+            got = checks[-1]["verdict"] if checks else "no check run"
+            ok = got == want
         except ai.AIError as e:
-            out, ok = {"verdict": str(e), "explanation": None}, False
+            out, got, ok = {"answer": None}, str(e), False
         passed += ok
-        results.append({"case": name, "headline": text, "ok": ok, "want": want, "got": out["verdict"],
-                        "explanation": out.get("explanation")})
-        print(f"{'PASS' if ok else 'FAIL'}  {name:20} wanted {want}, got {out['verdict']}")
+        results.append({"case": name, "headline": text, "ok": ok, "want": want, "got": got,
+                        "answer": out.get("answer")})
+        print(f"{'PASS' if ok else 'FAIL'}  {name:20} wanted {want}, got {got}")
     u = ai.USAGE
     pin, pout = PRICES.get(ai.MODEL, (0, 0))
     cost = (u["input_tokens"] * pin + u["cache_read_input_tokens"] * pin * 0.1 + u["output_tokens"] * pout) / 1e6

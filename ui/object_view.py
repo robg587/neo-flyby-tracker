@@ -12,6 +12,7 @@ import jpl
 import neo
 import visibility
 
+from ui.size_picture import size_svg
 from ui.ai_ui import reading_level
 from ui.calendar import calendar_buttons
 from ui.core import (
@@ -185,6 +186,13 @@ def object_view():
 
     if hist_error is None and risk_error is None:
         reading_level(entry, summary, impacts, hist, False, answer(short, hist, size_row, summary, now))
+    if size_row:
+        picture = size_svg(size_row["size_best_m"], m_text)
+        if picture:
+            with st.columns([3, 2])[0]:
+                st.markdown(picture, unsafe_allow_html=True)
+                st.caption(("Its measured size" if size_row.get("size_measured") else
+                            "The middle of its estimated size range") + ", drawn to scale. The shape is a stand-in.")
     links = ["[Its pass](#pass)", "[Can I see it?](#see)", "[Every pass](#passes)",
              "[Impact risk](#risk)", "[Orbit and data](#details)"]
     st.markdown(" · ".join(links))
