@@ -12,6 +12,7 @@ import flyby
 import jpl
 
 import share_card
+from ui.autoplay import autoplay
 from ui.core import APP_URL, LD_KM, km_text, km_ticks, local_zone, moon_times, shown_times, size_words
 
 
@@ -524,6 +525,7 @@ def home_flyby(row):
         st.caption("The flyby couldn't be loaded from JPL Horizons just now. Try again in a minute.")
         return
     st.plotly_chart(fig, width="stretch", key="home_flyby")
+    autoplay("home_flyby", f"{row['des']}|{center:%Y%m%d%H%M}")
     share_image_button(row, path, key="share_home")
     if miss_km >= LD_KM:
         why = (" This far out, Earth's pull barely bends the path, so it looks almost straight. "
@@ -532,7 +534,7 @@ def home_flyby(row):
         bend = flyby.bend_degrees(path)
         why = (f" Earth's gravity bends its path by about {bend:.0f}° as it goes by." if bend >= 1 else
                " It moves too fast for Earth's gravity to bend its path much.")
-    st.caption("Press Play to watch it go by. You're looking down on its path, with Earth at the "
+    st.caption("It plays once on its own. Press Play to watch it again. You're looking down on its path, with Earth at the "
                "center. " + scale_words(fig) + " The path is predicted from JPL's current orbit." + why)
 
 
