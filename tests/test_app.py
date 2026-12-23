@@ -373,3 +373,10 @@ def test_every_orbit_class_near_earth_is_explained():
     import jpl
     for code in ("IEO", "ATE", "APO", "AMO"):
         assert jpl.ORBIT_CLASSES[code]
+
+
+def test_home_extent_frames_the_pass():
+    from ui.flyby_ui import home_extent, LD_KM
+    assert home_extent(543_000) >= 1.25 * LD_KM          # the Moon's circle always fits
+    assert home_extent(38_000) < 100_000                 # a very close pass is a close up
+    assert 1.25 * 3e7 <= home_extent(3e7) <= 1.6 * 3e7   # a far one still shows its closest point

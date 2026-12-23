@@ -3,6 +3,7 @@
 import hashlib
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -72,7 +73,7 @@ def earth_enlarged(extent):
     return extent > EARTH_MARKER_FROM_KM
 
 
-def _earth(fig, extent):
+def _earth(fig, extent, legend=True):
     """Earth at the center: its true disc, plus a visible marker when the true disc is too small
     to see. Records which one it drew, for the caption."""
     fig.add_shape(type="circle", x0=-flyby.EARTH_RADIUS_KM, y0=-flyby.EARTH_RADIUS_KM,
@@ -84,17 +85,20 @@ def _earth(fig, extent):
                              text=["Earth"] if big else None, textposition="bottom center",
                              textfont=dict(size=11, color="#2f6fb5"),
                              marker=dict(size=EARTH_PX if big else 8, color="#2f6fb5",
-                                         line=dict(color="white", width=1)), hoverinfo="name"))
+                                         line=dict(color="white", width=1)), hoverinfo="name",
+                             showlegend=legend))
     fig.update_layout(meta={"earth_enlarged": big})
 
 
 def scale_words(fig, moon=False):
     """What on the chart is to scale and what is enlarged, in one or two sentences."""
     if (fig.layout.meta or {}).get("earth_enlarged"):
-        return ("Distances are to scale. At this zoom Earth" + (" and the Moon" if moon else "")
-                + " would be too small to see, so " + ("they are" if moon else "it is")
-                + " drawn larger, with Earth still bigger than the Moon. The red dot is far larger "
-                "than the real object.")
+        if moon:
+            return ("Distances are to scale. At this zoom Earth and the Moon would be too small to "
+                    "see, so they are drawn larger, with Earth still bigger than the Moon. The red "
+                    "dot is far larger than the real object.")
+        return ("Distances are to scale. At this zoom Earth would be too small to see, so its "
+                "marker is enlarged. The red dot is far larger than the real object.")
     return "Earth and distances are to scale. The red dot is far larger than the real object."
 
 
@@ -238,6 +242,151 @@ def flyby_animation(path, miss_km, name, moon=None, extent=None, height=640):
     return fig
 
 
+def _nice_length(limit):
+    """The largest 1, 2 or 5 times a power of ten at or below limit, for the scale bar."""
+    return max(m * 10 ** e for e in range(0, 13) for m in (1, 2, 5) if m * 10 ** e <= limit)
+
+
+def home_extent(miss_km, path=None):
+    """How much the home chart shows either side of Earth: enough to frame the closest
+    approach with room around it, and the whole of the Moon's distance circle. Given the path,
+    it also shrinks to fit a short one, so a slow, distant pass doesn't sit in empty space."""
+    if miss_km < LD_KM:
+        return max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
+    extent = max(1.6 * miss_km, 1.25 * LD_KM)
+    if path is not None and not path.empty:
+        reach = float(max(path["u"].abs().max(), path["v"].abs().max()))
+        extent = max(min(extent, 1.05 * reach), 1.25 * miss_km)
+    return extent
+
+
+def home_animation(path, miss_km, name, extent, height=560):
+    """The home page's flyby: a picture more than a graph. Labels sit on the chart, a line
+    shows the closest approach, a scale bar replaces the axes, and only the part of the path
+    inside the view is played."""
+    path = path.reset_index(drop=True)
+    i_ca = int(path.attrs["ca_index"])
+    ca_time = path["time_tdb"].iloc[i_ca]
+    tdb = path["time_tdb"].dt.tz_localize("UTC")
+    clock_times, clock_zone = shown_times(jpl.tdb_to_utc(tdb).reset_index(drop=True), tdb)
+    secs = (path["time_tdb"] - ca_time).dt.total_seconds()
+    u, v = path["u"], path["v"]
+    in_view = ((u.abs() <= 0.97 * extent) & (v.abs() <= 0.97 * extent)).to_numpy()
+    rows = [k for k in range(len(path)) if in_view[k]] or list(range(len(path)))
+    first, last = rows[0], rows[-1]
+    idx = [first + k for k in flyby.frame_indices(last - first + 1, frames=80)]
+    if i_ca not in idx:
+        idx = sorted(idx + [i_ca])
+    ux, vy = float(u.iloc[i_ca]), float(v.iloc[i_ca])
+    out_dir = np.array([ux, vy]) / max(np.hypot(ux, vy), 1.0)   # from Earth toward closest approach
+
+    # corners for the clock and scale bar: the ones the path stays farthest from
+    seen = path.iloc[first:last + 1]
+    corners = {(sx, sy): float(np.min(np.hypot(seen["u"] - sx * extent, seen["v"] - sy * extent)))
+               for sx in (-1, 1) for sy in (-1, 1)}
+    clock_at = max(corners, key=corners.get)
+    bar_at = max((c for c in corners if c[1] != clock_at[1]), key=corners.get)
+
+    fig = go.Figure()
+    gray = "#8a8a8a"
+
+    def ring(radius, label, dash):
+        cx, cy = flyby.circle(radius)
+        fig.add_trace(go.Scatter(x=cx, y=cy, mode="lines", hoverinfo="skip", showlegend=False,
+                                 line=dict(color=gray, dash=dash, width=1)))
+        # the label sits just outside the ring, on the side away from the closest approach
+        lx, ly = -out_dir * radius
+        fig.add_annotation(x=lx, y=ly, text=label, showarrow=False, font=dict(size=11, color=gray),
+                           xanchor="right" if lx < -0.3 * radius else "left" if lx > 0.3 * radius else "center",
+                           yanchor="bottom" if ly > 0.3 * radius else "top" if ly < -0.3 * radius else "middle",
+                           xshift=-4 if lx < -0.3 * radius else 4 if lx > 0.3 * radius else 0,
+                           yshift=4 if ly > 0.3 * radius else -4 if ly < -0.3 * radius else 0)
+
+    if 0.6 * LD_KM < extent < 25 * LD_KM:     # farther out the circle shrinks to a dot under Earth
+        ring(LD_KM, "Moon's distance", "dash")
+    if extent < 12 * flyby.GEO_RADIUS_KM:
+        ring(flyby.GEO_RADIUS_KM, "Geostationary satellites", "dot")
+    _earth(fig, extent, legend=False)
+    if not earth_enlarged(extent):            # the true disc carries no label of its own
+        fig.add_annotation(x=0, y=-flyby.EARTH_RADIUS_KM, text="Earth", showarrow=False, yanchor="top",
+                           yshift=-3, font=dict(size=11, color="#2f6fb5"))
+
+    # the closest approach: a line from Earth, labeled with the answer people came for
+    fig.add_trace(go.Scatter(x=[0, ux], y=[0, vy], mode="lines", hoverinfo="skip", showlegend=False,
+                             line=dict(color="#d62728", width=1, dash="dot")))
+    fig.add_trace(go.Scatter(x=[ux], y=[vy], mode="markers", hoverinfo="skip", showlegend=False,
+                             marker=dict(size=9, color="rgba(0,0,0,0)", line=dict(color="#d62728", width=2))))
+    ld = miss_km / LD_KM
+    times = (f"{ld:.1f} times the Moon's distance" if ld >= 1 else
+             f"{miss_km - flyby.EARTH_RADIUS_KM:,.0f} km above the surface")
+    # on the line itself, like a measurement, so it never runs off the chart. It sits on the
+    # far side of the line from Earth's own label.
+    above = vy >= 0 or abs(ux) > abs(vy)
+    fig.add_annotation(x=ux / 2, y=vy / 2, text=f"<b>Closest, {miss_km:,.0f} km</b><br>{times}",
+                       showarrow=False, yanchor="bottom" if above else "top", yshift=18 if above else -18,
+                       font=dict(size=12, color="#d62728"))
+
+    # the whole path, faint, so you can see where it is going
+    fig.add_trace(go.Scatter(x=seen["u"], y=seen["v"], mode="lines", hoverinfo="skip", showlegend=False,
+                             line=dict(color="#d62728", width=1, dash="dot"), opacity=0.5))
+
+    # scale bar in a quiet corner
+    length = _nice_length(0.5 * extent)
+    bx0 = bar_at[0] * 0.92 * extent - (length if bar_at[0] > 0 else 0)
+    by = bar_at[1] * 0.92 * extent
+    fig.add_trace(go.Scatter(x=[bx0, bx0 + length], y=[by, by], mode="lines+markers", hoverinfo="skip",
+                             showlegend=False, line=dict(color=gray, width=2),
+                             marker=dict(symbol="line-ns-open", size=8, color=gray)))
+    fig.add_annotation(x=bx0 + length / 2, y=by, text=f"{length:,.0f} km" if length < 1e6 else
+                       f"{length / 1e6:g} million km", showarrow=False, yshift=10,
+                       font=dict(size=11, color=gray))
+
+    cx, cy = clock_at[0] * 0.97 * extent, clock_at[1] * 0.97 * extent
+    clock_pos = ("top" if clock_at[1] < 0 else "bottom") + (" left" if clock_at[0] > 0 else " right")
+
+    def moving(k):
+        t = secs.iloc[k]
+        when = "Closest approach" if abs(t) < 60 else f"{_offset_label(t).capitalize()} closest approach"
+        trail = go.Scatter(x=u.iloc[first:k + 1], y=v.iloc[first:k + 1], mode="lines", hoverinfo="skip",
+                           showlegend=False, line=dict(color="#d62728", width=3))
+        dot = go.Scatter(x=[u.iloc[k]], y=[v.iloc[k]], mode="markers", hoverinfo="skip", showlegend=False,
+                         marker=dict(size=OBJECT_PX + 2, color="#d62728", line=dict(color="white", width=1)))
+        clock = go.Scatter(x=[cx], y=[cy], mode="text", textposition=clock_pos, hoverinfo="skip",
+                           showlegend=False, textfont=dict(size=13),
+                           text=[f"<b>{name}</b> · {clock_times.iloc[k]:%b %d, %H:%M} {clock_zone}<br>{when}<br>"
+                                 f"{path['dist_km'].iloc[k]:,.0f} km away · {path['speed_kms'].iloc[k]:.1f} km/s"])
+        return [trail, dot, clock]
+
+    base = len(fig.data)
+    for tr in moving(first):
+        fig.add_trace(tr)
+    ids = list(range(base, len(fig.data)))
+    fig.frames = [go.Frame(data=moving(k), traces=ids, name=str(k)) for k in idx]
+    play = dict(frame=dict(duration=80, redraw=False), transition=dict(duration=0),
+                fromcurrent=True, mode="immediate")
+    fig.update_layout(
+        updatemenus=[dict(type="buttons", direction="left", x=0, y=0, xanchor="left", yanchor="top",
+                          pad=dict(t=0, r=10), showactive=False, bgcolor="rgba(128,128,128,0.15)",
+                          bordercolor="rgba(128,128,128,0.5)",
+                          buttons=[dict(label="▶ Play", method="animate", args=[None, play]),
+                                   dict(label="❚❚ Pause", method="animate",
+                                        args=[[None], dict(frame=dict(duration=0, redraw=False),
+                                                           mode="immediate")])])],
+        sliders=[dict(active=0, x=0, len=1, y=0, yanchor="top", pad=dict(t=44),   # its own row, under the buttons
+                      bgcolor="rgba(128,128,128,0.25)", bordercolor="rgba(128,128,128,0.5)",
+                      currentvalue=dict(visible=False), tickcolor="rgba(0,0,0,0)",
+                      font=dict(color="rgba(0,0,0,0)"),
+                      steps=[dict(method="animate", label=str(k),
+                                  args=[[str(k)], dict(frame=dict(duration=0, redraw=False),
+                                                       mode="immediate")]) for k in idx])],
+        height=height, margin=dict(t=10, b=100, l=10, r=10), showlegend=False,
+        uirevision="flyby", meta={"earth_enlarged": earth_enlarged(extent)})
+    for set_axis in (fig.update_xaxes, fig.update_yaxes):
+        set_axis(range=[-extent, extent], visible=False, constrain="domain")
+    fig.update_yaxes(scaleanchor="x", scaleratio=1)
+    return fig
+
+
 def flyby_section(spkid, row):
     st.markdown("**The flyby**")
     miss_km, speed = float(row["miss_km"]), float(row["speed_kms"] or 0)
@@ -347,17 +496,11 @@ def _home_figure(des, center, miss_km, speed, name, tz_key, version=None):
     """The home page animation, built once per pass and time zone and shared by every visit.
     Building it takes most of a visit's server time, so this keeps busy hours cheap.
     tz_key is only part of the cache key: the clock reads the zone from the session."""
-    half = flyby.half_span_seconds(miss_km, speed)
     if miss_km < LD_KM:
-        zoom = max(2.5 * miss_km, 3 * flyby.EARTH_RADIUS_KM)
-        path = load_flyby(jpl.horizons_id(des), center, 1.6 * zoom / max(speed, 0.5))
-        return _locked(flyby_animation(path, miss_km, name, extent=zoom, height=480)), path
-    path = load_flyby(jpl.horizons_id(des), center, half)
-    try:
-        moon = flyby.project(load_moon(center, half), path)
-    except Exception:
-        moon = None
-    return _locked(flyby_animation(path, miss_km, name, moon=moon, height=480)), path
+        path = load_flyby(jpl.horizons_id(des), center, 1.6 * home_extent(miss_km) / max(speed, 0.5))
+    else:
+        path = load_flyby(jpl.horizons_id(des), center, flyby.half_span_seconds(miss_km, speed))
+    return _locked(home_animation(path, miss_km, name, home_extent(miss_km, path))), path
 
 
 def _locked(fig):
@@ -389,10 +532,8 @@ def home_flyby(row):
         bend = flyby.bend_degrees(path)
         why = (f" Earth's gravity bends its path by about {bend:.0f}° as it goes by." if bend >= 1 else
                " It moves too fast for Earth's gravity to bend its path much.")
-    has_moon = any(t.name == "Moon's path" for t in fig.data)
-    st.caption("Press Play. You're looking down on the path, with Earth at the center"
-               + (" and the gray dot as the Moon" if has_moon else "") + ". "
-               + scale_words(fig, has_moon) + " The path is predicted from JPL's current orbit." + why)
+    st.caption("Press Play to watch it go by. You're looking down on its path, with Earth at the "
+               "center. " + scale_words(fig) + " The path is predicted from JPL's current orbit." + why)
 
 
 @st.cache_data(max_entries=64, ttl=3600, show_spinner=False)
