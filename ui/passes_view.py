@@ -15,6 +15,7 @@ from ui.core import (
     optional, pass_table, safety_line, size_unit, size_words, warm_jpl_lists
 )
 from ui.calendar import calendar_buttons
+from ui.ai_ui import daily_note
 from ui.flyby_ui import home_flyby
 
 
@@ -71,6 +72,7 @@ def passes_view(view, start, end, today):
         line = safety_line(sentry)
         if line:
             st.markdown("🛡️ " + line)
+        daily_note(today)
         if not upcoming.empty:
             first, second = st.columns([1, 1], gap="large")
             with first:   # the flyby first, so phones show it near the top

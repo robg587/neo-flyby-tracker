@@ -12,6 +12,7 @@ import jpl
 import neo
 import visibility
 
+from ui.ai_ui import reading_level
 from ui.calendar import calendar_buttons
 from ui.core import (
     VIEWS, go_to, km_text, load_ephemeris, load_history, load_names, load_object,
@@ -183,8 +184,7 @@ def object_view():
     size_row = _size_row(phys, kind)
 
     if hist_error is None and risk_error is None:
-        st.markdown(f'<p class="answer">{answer(short, hist, size_row, summary, now)}</p>',
-                    unsafe_allow_html=True)
+        reading_level(entry, summary, impacts, hist, False, answer(short, hist, size_row, summary, now))
     links = ["[Its pass](#pass)", "[Can I see it?](#see)", "[Every pass](#passes)",
              "[Impact risk](#risk)", "[Orbit and data](#details)"]
     st.markdown(" · ".join(links))

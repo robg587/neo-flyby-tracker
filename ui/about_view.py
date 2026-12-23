@@ -142,6 +142,10 @@ def about_view(today):
         "hours so repeat views are fast, then dropped. Your location is never written to the "
         "server's disk or put in the page address. If you tick \"Remember on this device\", it is "
         "saved in your own browser's storage, and \"Forget\" removes it.\n\n"
+        "If you use the Ask page, your question or headline is sent to Anthropic so Claude can answer "
+        "it, under [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy). The app "
+        "keeps answers in server memory for the rest of the day so repeat questions are free, and "
+        "doesn't store who asked. Don't type personal details into it.\n\n"
         "The app is hosted on Streamlit Community Cloud, which keeps its own usage data under "
         "[Streamlit's privacy policy](https://streamlit.io/privacy-policy). Data requests go "
         "from the server to NASA and JPL, not from your browser.")

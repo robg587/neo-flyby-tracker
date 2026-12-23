@@ -28,7 +28,10 @@ Create the app from this repo with `app.py` as the main file and Python 3.11 or 
 
 ```toml
 NASA_API_KEY = "your-key-here"
+ANTHROPIC_API_KEY = "your-anthropic-key"
 ```
+
+The Anthropic key turns on the AI features. Without it they are hidden and everything else works the same. Running locally, put `ANTHROPIC_API_KEY` in `.env`.
 
 Streamlit passes top level secrets to the app as environment variables, so the code reads it the same way as the `.env` file. `.streamlit/secrets.toml` is in `.gitignore` so a local copy can't be committed.
 
@@ -52,11 +55,14 @@ A search box at the top of every page finds any asteroid or comet in JPL's datab
 - **Late discoveries.** For the past year, how many of the passes closer than the Moon were first seen after they passed, the same day, or earlier.
 - **Famous flybys.** Apophis in 2029, 2024 YR4, the record close 2020 VT4 and others, each a click from its flyby.
 - **Sky watching.** The brightest asteroids passing in the next 30 days, from JPL Horizons, with how bright they get and what it takes to see them. "Where to look" opens that asteroid's sky section.
+- **Ask.** Ask a question in your own words, like "what's the closest asteroid this month?", and get an answer from JPL's live data. Or paste a news headline and see how its claims compare with JPL's numbers.
 - **About.** Where the data comes from, every term explained, privacy, and the daily check against NASA's NeoWs feed. That check compares JPL's list with NeoWs for coverage, time disagreements, duplicates and renamed objects. It runs once a day on a fixed eight week window and is shared by every visitor, so the app makes one NeoWs call a day however many people use it.
 
 The filters (potentially hazardous only, on the impact risk list, distance and size) sit in a Filter button above the lists they apply to. When one is on, a line says so with a button to clear it. Clicking any row in a table opens that object's page, with a Back link to where you were.
 
 **An asteroid's page** opens with one plain sentence: when it next passes, how close, how big, and whether it's a risk. Then its pass, with an "Add to calendar" button (Google Calendar or a .ics file for Apple Calendar and Outlook). A flyby chart draws the path past Earth to scale, from JPL Horizons position data, seen from straight above the plane the object moved in so distances stay true. JPL's 3-sigma range for the closest distance is drawn as a shaded bar. Passes inside the Moon's distance get a close up with Earth and the geostationary satellite ring drawn to scale. Below the map the pass plays out as an animation with a clock, a play button and a slider. For passes farther out it also shows the Moon where it really was at each moment. "Can I see it?" uses JPL Horizons for the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves, with a downloadable table of sky positions. "Use my location" asks your browser for your position once, rounds it to about 1 km before it leaves the page, and turns the sky position into plain directions like "look southeast, about a third of the way up". It can be remembered on your own device, never on the server or in the link. Further down are every close approach from 1900 to 2200, Sentry impact risk with each possible impact date, its orbit in 3D next to Earth's, and the numbers for experts: orbit quality, observation span and orbital elements. Each pass can be saved as a 1200 by 630 share image.
+
+**AI features.** When the app has an Anthropic key, Claude writes a short note on the home page once a day, an asteroid's page can be read at three levels (for kids, for everyone, for experts), the flyby chart can be described in more detail for screen reader users, and the Ask page answers questions and checks headlines. In every case JPL supplies the numbers and Claude only writes the words. Code pulls every number out of the text and checks it against the data. If one doesn't match, the text isn't shown and the page shows the plain facts instead. Hype check verdicts are worked out by code, not by the model. Spending is capped by a daily limit, a per-visit limit and saved answers. The flyby chart also has a plain description worked out from the path itself, with or without AI. [docs/ai-learning.md](docs/ai-learning.md) walks through the AI skills each feature uses.
 
 Charts use colors that stay distinct for color-blind readers, work in light and dark mode, and nothing plays until you press Play.
 
@@ -100,6 +106,7 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 
 - `app.py` is the entry point. It reads the page address, draws the search box, units switch and menu, and picks the view
 - `ui/` holds the views, one file each, plus `core.py` with the shared loaders and helpers
+- `ai/` holds the AI features: `client.py` (model, limits, saved answers), `grounding.py` (the number check), `facts.py` (what the model is given), `ask.py` (the tool loop), `hype.py` (headline checks) and `writer.py` (daily note, reading levels, chart descriptions)
 - `jpl.py` fetches the JPL data and builds one row per pass
 - `neo.py` fetches the NeoWs feed and holds the name helpers
 - `crosscheck.py` matches NeoWs to JPL and reports the differences
@@ -107,6 +114,7 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 - `flyby.py` gets a pass's path from JPL Horizons and lays it flat in its own plane
 - `orbit3d.py` draws orbits from their elements for the 3D view (a simple two-body model)
 - `share_card.py` draws the share images
+- `scripts/eval_ai.py` runs the AI features against the live model and scores them. It costs a little money each run
 - `scripts/live_check.py` checks the live services against known facts
 - `scripts/app_check.py` opens the live app in a browser and waits for the home page
 - `scripts/build_site.py` builds the landing page and calendar feed for GitHub Pages
@@ -134,7 +142,7 @@ The landing page offers a calendar to subscribe to. It lists passes in the next 
 
 ## Privacy
 
-No accounts, and the app stores nothing about visitors. A location entered for "Can I see it?" is rounded to about 1 km, sent only to JPL Horizons, and held in server memory for up to 6 hours with the answer. It is never written to disk or put in the page address. If you turn on "Remember on this device", it is kept in your browser's local storage, and "Forget" clears it. Hosting is on Streamlit Community Cloud, which keeps its own usage data under Streamlit's privacy policy.
+No accounts, and the app stores nothing about visitors. A location entered for "Can I see it?" is rounded to about 1 km, sent only to JPL Horizons, and held in server memory for up to 6 hours with the answer. It is never written to disk or put in the page address. If you turn on "Remember on this device", it is kept in your browser's local storage, and "Forget" clears it. Questions and headlines typed into the Ask page are sent to Anthropic so Claude can answer them. Answers are kept in server memory for the rest of the day, with no record of who asked. Hosting is on Streamlit Community Cloud, which keeps its own usage data under Streamlit's privacy policy.
 
 ## Disclaimer
 

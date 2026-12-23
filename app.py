@@ -6,6 +6,7 @@ import streamlit as st
 
 import neo
 from ui.about_view import about_view
+from ui.ai_ui import ask_view
 from ui.core import (APP_NAME, DATED_VIEWS, MAX_DAYS, TZ, VIEW_HELP, VIEWS, footer, go_to, local_zone,
                      open_object)
 from ui.site_store import device_value
@@ -176,6 +177,8 @@ if view == "object":
     object_view()
 elif view == "about":
     about_view(today)
+elif view == "ask":
+    ask_view()
 elif view == "famous":
     famous_view()
 elif view == "late":

@@ -12,6 +12,7 @@ import flyby
 import jpl
 
 import share_card
+from ui.ai_ui import describe_chart
 from ui.autoplay import autoplay
 from ui.core import (APP_URL, KM_PER_MILE, LD_KM, dist_ticks, dist_unit, imperial, km_text, local_zone,
                      moon_times, shown_times, size_words, speed_text, to_dist, whole_dist)
@@ -390,6 +391,23 @@ def home_animation(path, miss_km, name, extent, height=560):
     return fig
 
 
+def _side(u, v):
+    """Where a chart point sits, seen from Earth at the center, in words."""
+    ang = np.degrees(np.arctan2(v, u)) % 360
+    names = ["right", "upper right", "top", "upper left", "left", "lower left", "bottom", "lower right"]
+    return names[int(((ang + 22.5) % 360) // 45)]
+
+
+def path_words(path):
+    """The chart in words, for screen readers: where the red path starts and ends and which side
+    of Earth it passes. Worked out from the path itself."""
+    i = path.attrs["ca_index"]
+    first, ca, last = path.iloc[0], path.iloc[i], path.iloc[-1]
+    return (f"In the chart, the red line is its path. It comes in from the {_side(first['u'], first['v'])} "
+            f"of the chart, passes Earth on the {_side(ca['u'], ca['v'])} side at its closest, and leaves "
+            f"toward the {_side(last['u'], last['v'])}.")
+
+
 def flyby_section(spkid, row):
     st.markdown("**The flyby**")
     miss_km, speed = float(row["miss_km"]), float(row["speed_kms"] or 0)
@@ -446,6 +464,8 @@ def flyby_section(spkid, row):
                      + (", shown as the shaded bar." if seen else
                         ", too narrow to see at this scale. The orbit is very well known."))
     st.write(" ".join(lines))
+    st.write(path_words(path))
+    describe_chart(path, row, name, key="describe_flyby")
     st.caption("Seen from straight above the plane the object moved in, with Earth at the center. "
                + (("In the wider view, distances are to scale and Earth's marker is enlarged so you "
                    "can see it. " if miss_km < LD_KM else "Distances are to scale. Earth's marker is "
