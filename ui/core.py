@@ -71,6 +71,7 @@ def load_hazardous():
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Asking JPL how many asteroids are known...")
 def load_counts():
+    """Known near Earth asteroids, in all and by size, for the "Are we safe?" page."""
     return jpl.count_neos()
 
 
