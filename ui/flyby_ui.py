@@ -1,5 +1,8 @@
 """The flyby: the path past Earth drawn flat in its own plane, and the animation."""
 
+import hashlib
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -331,8 +334,16 @@ def flyby_section(spkid, row):
 
 
 
+# Part of the home figure's cache key. Streamlit's cache only notices changes to the cached
+# function's own code, so a chart redesign elsewhere in this file kept serving the old chart
+# for up to an hour. Hashing the file, and the two it draws on, throws old charts away whenever one changes.
+_CHART_VERSION = hashlib.sha1(b"".join(
+    f.read_bytes() for f in (Path(__file__), Path(__file__).with_name("core.py"),
+                             Path(__file__).parent.parent / "flyby.py"))).hexdigest()[:12]
+
+
 @st.cache_resource(max_entries=32, ttl=3600, show_spinner=False)
-def _home_figure(des, center, miss_km, speed, name, tz_key):
+def _home_figure(des, center, miss_km, speed, name, tz_key, version=None):
     """The home page animation, built once per pass and time zone and shared by every visit.
     Building it takes most of a visit's server time, so this keeps busy hours cheap.
     tz_key is only part of the cache key: the clock reads the zone from the session."""
@@ -364,7 +375,8 @@ def home_flyby(row):
     center = row["approach_time"].tz_localize(None).to_pydatetime()
     tz_key = (st.session_state["tz"], local_zone() if st.session_state["tz"] == "local" else None)
     try:
-        fig, path = _home_figure(row["des"], center, miss_km, speed, row.get("name", "Path"), tz_key)
+        fig, path = _home_figure(row["des"], center, miss_km, speed, row.get("name", "Path"), tz_key,
+                                 _CHART_VERSION)
     except Exception:
         st.caption("The flyby couldn't be loaded from JPL Horizons just now. Try again in a minute.")
         return
