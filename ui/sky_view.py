@@ -1,4 +1,4 @@
-"""Visible: which passes in the next 30 days get bright enough to see, and with what."""
+"""Sky watching: which passes in the next 30 days get bright enough to see, and with what."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -8,7 +8,7 @@ import streamlit as st
 
 import jpl
 import visibility
-from ui.core import open_object, shown_times
+from ui.core import m_text, open_object, shown_times
 
 CANDIDATES = 8          # Horizons is asked about this many of the likeliest passes
 WINDOW_DAYS = 30
@@ -52,7 +52,7 @@ def load_visible(today):
 
 
 def sky_view(today):
-    st.subheader("Visible this month")
+    st.subheader("Sky watching")
     try:
         found, n_passes, fetched_at = load_visible(today)
     except Exception as e:
@@ -83,11 +83,11 @@ def sky_view(today):
                           f"{when.iloc[i]:%b %d at %H:%M} ({tz_label}). {r['equipment']}")
             else:
                 bright = r["equipment"]
-            size = f", about {r['size_best_m']:,.0f} m wide" if np.isfinite(r["size_best_m"]) else ""
+            size = f", about {m_text(r['size_best_m'])} wide" if np.isfinite(r["size_best_m"]) else ""
             a.markdown(f"**{r['name']}**{size}, passing at {r['miss_ld']:.1f} times the Moon's "
                        f"distance  \n{bright}")
             b.button("Where to look", key=f"sky_{i}", on_click=open_object,
-                     args=(r["des"], f"{r['approach_time']:%Y-%m-%d}"), width="stretch")
+                     args=(r["des"], f"{r['approach_time']:%Y-%m-%d}", "see"), width="stretch")
     st.caption(
         f"How this works: of the {n_passes} asteroid passes JPL lists for the next {WINDOW_DAYS} "
         f"days, the {CANDIDATES} likeliest to be bright, from size and distance, are checked with "

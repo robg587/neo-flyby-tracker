@@ -6,7 +6,9 @@ import streamlit as st
 
 import neo
 from ui.about_view import about_view
-from ui.core import APP_NAME, DATED_VIEWS, MAX_DAYS, TZ, VIEWS, footer, local_zone
+from ui.core import (APP_NAME, DATED_VIEWS, MAX_DAYS, TZ, VIEW_HELP, VIEWS, footer, go_to, local_zone,
+                     open_object)
+from ui.site_store import device_value
 from ui.famous_view import famous_view
 from ui.late_view import late_view
 from ui.moon_view import moon_view
@@ -16,15 +18,24 @@ from ui.sky_view import sky_view
 
 logging.basicConfig(level=logging.INFO)
 
-st.set_page_config(page_title=APP_NAME, page_icon="☄️", layout="wide")
+st.set_page_config(page_title=APP_NAME, page_icon="☄️", layout="wide", initial_sidebar_state="collapsed")
 # On phones Streamlit stacks every column. Keep the four summary numbers in a 2 by 2 grid instead.
 st.html("""<style>
+.answer { font-size: 1.3rem; font-weight: 600; line-height: 1.45; margin: 0.25rem 0 0.75rem; }
 @media (max-width: 640px) {
   .st-key-summary [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: 0.5rem 1rem; }
   .st-key-summary [data-testid="stColumn"] { flex: 1 1 calc(50% - 1rem) !important;
                                              min-width: calc(50% - 1rem) !important; }
   [data-testid="stMetricValue"] { font-size: 1.6rem; }
+  /* the search box and units switch share one row, and the title takes less room */
+  [data-testid="stMainBlockContainer"] { padding-top: 2.5rem; }
+  h1 { font-size: 2rem !important; }
+  .st-key-topbar [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; gap: 0.5rem; }
+  .st-key-topbar [data-testid="stColumn"]:first-child { flex: 1 1 auto !important; min-width: 0 !important; }
+  .st-key-topbar [data-testid="stColumn"]:last-child { flex: 0 0 7.5rem !important; min-width: 7.5rem !important; }
+  .st-key-topbar [data-testid="stWidgetLabel"] { display: none; }
   h3 { font-size: 1.3rem; }
+  h2 { font-size: 1.6rem !important; }
 }
 </style>""")
 
@@ -47,69 +58,96 @@ today = neo.today_utc()
 default_tz = "local" if local_zone() else "utc"
 _start = _qp("from", today, date.fromisoformat)
 _end = _qp("to", _start + timedelta(days=6), date.fromisoformat)
-_v = {"check": "about"}.get(_qp("v", "next"), _qp("v", "next"))   # old links to the data check
-_init("view", _v if _v in VIEWS else "next")
+# old links: the data check moved to About, Charts became part of All passes
+_v = {"check": "about", "charts": "table"}.get(_qp("v", "next"), _qp("v", "next"))
+if _qp("q", "") and not _qp("obj", ""):      # old name-filter links now open the search
+    _v = "object"
+_init("view", _v if (_v in VIEWS or _v == "object") else "next")
+_init("nav", st.session_state["view"] if st.session_state["view"] in VIEWS else None)
+_init("layout", "charts" if _qp("v", "") == "charts" else _qp("layout", "table"))
 _init("dates", (_start, max(_end, _start)))
 _init("tz", _qp("tz", default_tz) if _qp("tz", default_tz) in TZ else default_tz)
 _init("haz", _qp("haz", "0") == "1")
 _init("sentry", _qp("sentry", "0") == "1")
-_init("q", _qp("q", ""))
 _init("maxld", max(_qp("maxld", 0.0, float), 0.0))
 _init("minm", max(_qp("minm", 0.0, float), 0.0))
-_init("obj", _qp("obj", ""))
+_init("obj", _qp("obj", "") or _qp("q", ""))
 _init("pass", _qp("pass", ""))
+_init("jump", "")
+_init("find", "")
+_init("units", "km")
 
 
-# ---- sidebar: filters and the glossary ----------------------------------------
-with st.sidebar:
-    st.header("Filters")
-    st.text_input("Search names", key="q", placeholder="e.g. 2026 WG2 or Apophis")
-    st.toggle("Only potentially hazardous", key="haz")
-    st.toggle("Only on JPL's impact risk list", key="sentry")
-    st.number_input("Closer than (× the Moon's distance)", min_value=0.0, step=1.0, key="maxld",
-                    help="0 shows every pass JPL lists, out to 0.2 AU (about 78 times the Moon's "
-                         "distance, or 78 lunar distances).")
-    st.number_input("At least this wide (m)", min_value=0.0, step=10.0, key="minm",
-                    help="Uses the measured size, or the middle of the estimate.")
-    st.caption("Filters apply to Coming up, Charts, All passes and Moon.")
+# ---- settings kept on this device: miles or km, and whether the welcome note was closed
+ss = st.session_state
+if ss.get("units_saved") in ("km", "mi") and not ss.get("units_loaded"):
+    ss["units"] = ss["units_saved"]          # read from this device on the run before
+    ss["units_loaded"] = True
 
-    with st.expander("What the terms mean"):
-        st.markdown(
-            "**Potentially hazardous.** A rule, not a risk estimate. It applies to asteroids that "
-            "are fairly large (absolute magnitude 22 or brighter, roughly 140 m or more) and whose "
-            "orbit comes within about 7.5 million km of Earth's orbit. Comets aren't rated this way.\n\n"
-            "**Impact risk list (Sentry).** JPL's Sentry system checks every known near Earth "
-            "asteroid for possible impacts over the next 100 or so years. An object stays on the "
-            "list until new observations rule its impacts out. The **Torino scale** (0 to 10) is "
-            "the public rating, where 0 means no meaningful risk. The **Palermo scale** compares "
-            "the risk to the normal background rate. Below -2 means no likely consequences, and "
-            "-2 to 0 means it merits careful monitoring.\n\n"
-            "**Orbit quality.** JPL's condition code, from 0 (orbit very well known) to 9 (barely "
-            "known). It comes mostly from how long and how often the object has been observed. "
-            "Poor orbits give wider distance and time ranges.\n\n"
-            "**First seen.** The earliest observation JPL uses. For older objects this can be an "
-            "image found later in archives, so it may come before the official discovery.\n\n"
-            "**Uncertainty.** Ranges shown are JPL's 3-sigma values.\n\n"
-            "**Time.** JPL computes in TDB, which runs 69.2 seconds ahead of UTC. This app "
-            "converts to your local time or UTC unless you pick TDB.\n\n"
-            "Every term and unit is listed under **Terms and units** on the About page."
-        )
-    st.caption("The page address keeps your view and filters, so you can copy it to share.")
+
+def _search():
+    """The search box opens an asteroid's page by name, number or designation."""
+    q = ss["find"].strip()
+    if q:
+        open_object(q)
+    ss["find"] = ""
+
+
+def _nav():
+    if ss["nav"]:
+        go_to(ss["nav"])
+
 
 st.title(f"☄️ {APP_NAME}")
-st.caption("Every known asteroid and comet passing within 30 million km of Earth, about 78 times "
-           "the Moon's distance. Data from NASA's Jet Propulsion Laboratory (JPL), updated as JPL "
-           "finds new objects and refines orbits.")
-view = st.radio("View", list(VIEWS), format_func=VIEWS.get, key="view", horizontal=True,
-                label_visibility="collapsed")
+st.caption("Every known asteroid and comet passing within 30 million km (19 million miles) of Earth, "
+           "about 78 times the Moon's distance. Data from NASA's Jet Propulsion Laboratory (JPL), "
+           "updated as JPL finds new objects and refines orbits.")
+s1, s2 = st.container(key="topbar").columns([5, 1], vertical_alignment="bottom")
+s1.text_input("Find an asteroid or comet", key="find", on_change=_search, icon=":material/search:",
+              placeholder="Search any asteroid, e.g. Apophis or 2024 YR4",
+              help="Searches every asteroid and comet in JPL's database, not just this week's.")
+s2.segmented_control("Units", ["km", "mi"], key="units", required=True, width="stretch",
+                     format_func={"km": "km", "mi": "miles"}.get,
+                     on_change=lambda: ss.update(units_changed=True),
+                     help="Distances and sizes in kilometers and meters, or miles and feet. "
+                          "Remembered on this device.")
 
-# dates and time zone sit on the page itself, so phone readers see them without the sidebar
-picked = st.session_state["dates"]
+# These read and write the browser's storage. They sit below the units switch because drawing
+# them first left the switch showing no choice on the first load.
+saved_units = device_value("units", "save" if ss.get("units_changed") else None, ss["units"])
+ss["units_changed"] = False
+if saved_units in ("km", "mi") and not ss.get("units_loaded"):
+    ss["units_loaded"] = True
+    if saved_units != ss["units"]:
+        ss["units_saved"], ss["units_loaded"] = saved_units, False
+        st.rerun()
+seen_intro = device_value("intro", "save" if ss.get("intro_closed") else None, "1") == "1" or ss.get("intro_closed")
+
+if not seen_intro and ss["view"] == "next":
+    with st.container(border=True, key="intro"):
+        st.markdown(
+            "**New here?** This app shows every asteroid passing Earth, using NASA JPL's data. "
+            "The page below shows what's passing this week. Search any name above, read about "
+            "**Famous flybys**, or check **Sky watching** to see if one is bright enough to spot. "
+            "Every term is explained on the About page.")
+        b1, b2, b3, _ = st.columns([1, 1, 1, 2])
+        b1.button("Famous flybys", on_click=go_to, args=("famous",), key="intro_famous")
+        b2.button("Sky watching", on_click=go_to, args=("sky",), key="intro_sky")
+        b3.button("Got it", type="primary", on_click=lambda: ss.update(intro_closed=True), key="intro_close")
+
+st.radio("View", list(VIEWS), format_func=VIEWS.get, key="nav", horizontal=True,
+         label_visibility="collapsed", on_change=_nav)
+view = ss["view"]
+if view in VIEW_HELP:
+    st.caption(VIEW_HELP[view])
+
+# dates and time zone sit on the page itself
+picked = ss["dates"]
 if view in DATED_VIEWS:
     d1, d2 = st.columns([2, 1])
     picked = d1.date_input("Dates", key="dates", help=f"Up to {MAX_DAYS} days.")
     d2.selectbox("Times in", list(TZ), format_func=TZ.get, key="tz")
-    if st.session_state["tz"] == "local" and not local_zone():
+    if ss["tz"] == "local" and not local_zone():
         d2.caption("Your browser didn't share a time zone, so times are in UTC.")
 ok_dates = isinstance(picked, (tuple, list)) and len(picked) == 2
 days = (picked[1] - picked[0]).days + 1 if ok_dates else 0
@@ -119,17 +157,17 @@ custom_dates = ok_dates and view in DATED_VIEWS and tuple(picked) != (today, tod
 
 # keep the address in step with the settings
 st.query_params.from_dict({k: v for k, v in {
-    "v": st.session_state["view"],
+    "v": view,
+    "layout": ss["layout"] if view == "table" and ss["layout"] != "table" else None,
     "from": picked[0].isoformat() if custom_dates else None,
     "to": picked[1].isoformat() if custom_dates else None,
-    "tz": st.session_state["tz"] if st.session_state["tz"] != default_tz else None,
-    "haz": "1" if st.session_state["haz"] else None,
-    "sentry": "1" if st.session_state["sentry"] else None,
-    "q": st.session_state["q"] or None,
-    "maxld": f"{st.session_state['maxld']:g}" if st.session_state["maxld"] else None,
-    "minm": f"{st.session_state['minm']:g}" if st.session_state["minm"] else None,
-    "obj": st.session_state["obj"] if view == "object" and st.session_state["obj"] else None,
-    "pass": st.session_state["pass"] if view == "object" and st.session_state["pass"] else None,
+    "tz": ss["tz"] if ss["tz"] != default_tz else None,
+    "haz": "1" if ss["haz"] else None,
+    "sentry": "1" if ss["sentry"] else None,
+    "maxld": f"{ss['maxld']:g}" if ss["maxld"] else None,
+    "minm": f"{ss['minm']:g}" if ss["minm"] else None,
+    "obj": ss["obj"] if view == "object" and ss["obj"] else None,
+    "pass": ss["pass"] if view == "object" and ss["pass"] else None,
 }.items() if v is not None})
 
 

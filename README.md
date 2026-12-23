@@ -44,17 +44,19 @@ JPL is complete inside 0.2 AU: every NeoWs pass inside 0.2 AU in 2026 was found 
 
 ## What it shows
 
-The views are picked at the top of the page. The page address keeps the view, dates, time zone and filters, so any view can be shared as a link. Dates can span up to a year. Times show in your local time by default.
+A search box at the top of every page finds any asteroid or comet in JPL's database by name, number or designation, and suggests close spellings when it finds nothing ("apofis" offers Apophis). Next to it, a switch shows distances and sizes in km and meters or in miles and feet, remembered on your device. The views sit below. The page address keeps the view, dates, time zone and filters, so any view can be shared as a link. Dates can span up to a year. Times show in your local time by default.
 
-- **Coming up.** The home page. It names the next pass, says plainly whether anything is a risk, and plays out the closest pass still to come. Below that, a list of the next passes with countdowns.
-- **Charts.** Miss distance vs size, and a timeline, each with a short text summary.
-- **All passes.** Every column, sortable, with a CSV download. Each row in the download carries its source, the retrieval time and JPL's orbit ID, so the numbers can be traced and cited.
-- **Moon.** Passes within 0.01 AU of the Moon, the range JPL keeps for it.
-- **Found late.** For the past year, how many of the passes closer than the Moon were first seen after they passed, the same day, or earlier.
-- **Famous passes.** Apophis in 2029, 2024 YR4, the record close 2020 VT4 and others, each a click from its flyby.
-- **Visible.** The brightest asteroids passing in the next 30 days, from JPL Horizons, with how bright they get and what it takes to see them.
-- **Look up.** Any asteroid or comet by name, number or designation. It shows the discovery, orbit quality, how long it has been observed, its orbit in 3D next to Earth's, its Sentry impact risk with each possible impact date, and every close approach to Earth from 1900 to 2200. For any pass, a flyby chart draws the path past Earth to scale, from JPL Horizons position data, seen from straight above the plane the object moved in so distances stay true. JPL's 3-sigma range for the closest distance is drawn as a shaded bar. Passes inside the Moon's distance get a close up with Earth and the geostationary satellite ring drawn to scale. Below the map the pass plays out as an animation with a clock, a play button and a slider. For passes farther out it also shows the Moon where it really was at each moment. It also answers "can I see it?" for any pass, using JPL Horizons. That gives the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves, with a downloadable table of sky positions. A location can be remembered on your own device, never on the server or in the link. Each pass can be saved as a 1200 by 630 share image.
-- **About.** Where the data comes from, privacy, and the daily check against NASA's NeoWs feed. That check compares JPL's list with NeoWs for coverage, time disagreements, duplicates and renamed objects. It runs once a day on a fixed eight week window and is shared by every visitor, so the app makes one NeoWs call a day however many people use it.
+- **This week.** The home page. It names the next pass, says plainly whether anything is a risk, and plays out the closest pass still to come. Next to that, the next passes with countdowns. Click a name to open it.
+- **All passes.** A table with the main columns first and a switch for all of them, or charts of miss distance vs size and a timeline. CSV download. Each row in the download carries its source, the retrieval time and JPL's orbit ID, so the numbers can be traced and cited.
+- **Near the Moon.** Passes within 0.01 AU of the Moon, the range JPL keeps for it.
+- **Late discoveries.** For the past year, how many of the passes closer than the Moon were first seen after they passed, the same day, or earlier.
+- **Famous flybys.** Apophis in 2029, 2024 YR4, the record close 2020 VT4 and others, each a click from its flyby.
+- **Sky watching.** The brightest asteroids passing in the next 30 days, from JPL Horizons, with how bright they get and what it takes to see them. "Where to look" opens that asteroid's sky section.
+- **About.** Where the data comes from, every term explained, privacy, and the daily check against NASA's NeoWs feed. That check compares JPL's list with NeoWs for coverage, time disagreements, duplicates and renamed objects. It runs once a day on a fixed eight week window and is shared by every visitor, so the app makes one NeoWs call a day however many people use it.
+
+The filters (potentially hazardous only, on the impact risk list, distance and size) sit in a Filter button above the lists they apply to. When one is on, a line says so with a button to clear it. Clicking any row in a table opens that object's page, with a Back link to where you were.
+
+**An asteroid's page** opens with one plain sentence: when it next passes, how close, how big, and whether it's a risk. Then its pass, with an "Add to calendar" button (Google Calendar or a .ics file for Apple Calendar and Outlook). A flyby chart draws the path past Earth to scale, from JPL Horizons position data, seen from straight above the plane the object moved in so distances stay true. JPL's 3-sigma range for the closest distance is drawn as a shaded bar. Passes inside the Moon's distance get a close up with Earth and the geostationary satellite ring drawn to scale. Below the map the pass plays out as an animation with a clock, a play button and a slider. For passes farther out it also shows the Moon where it really was at each moment. "Can I see it?" uses JPL Horizons for the predicted brightness, what equipment it takes, where it is in the sky and how fast it moves, with a downloadable table of sky positions. "Use my location" asks your browser for your position once, rounds it to about 1 km before it leaves the page, and turns the sky position into plain directions like "look southeast, about a third of the way up". It can be remembered on your own device, never on the server or in the link. Further down are every close approach from 1900 to 2200, Sentry impact risk with each possible impact date, its orbit in 3D next to Earth's, and the numbers for experts: orbit quality, observation span and orbital elements. Each pass can be saved as a 1200 by 630 share image.
 
 Charts use colors that stay distinct for color-blind readers, work in light and dark mode, and nothing plays until you press Play.
 
@@ -96,7 +98,7 @@ Close passes are mostly found late. Of the 173 passes closer than the Moon in 20
 
 ## Files
 
-- `app.py` is the entry point. It reads the page address, draws the sidebar and picks the view
+- `app.py` is the entry point. It reads the page address, draws the search box, units switch and menu, and picks the view
 - `ui/` holds the views, one file each, plus `core.py` with the shared loaders and helpers
 - `jpl.py` fetches the JPL data and builds one row per pass
 - `neo.py` fetches the NeoWs feed and holds the name helpers

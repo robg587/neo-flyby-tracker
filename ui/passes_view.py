@@ -1,4 +1,4 @@
-"""The views built on one date range of passes: Coming up, Charts and All passes."""
+"""The views built on one date range of passes: This week, and All passes as a table or charts."""
 from concurrent.futures import wait
 
 import numpy as np
@@ -9,11 +9,12 @@ import streamlit as st
 import jpl
 
 from ui.core import (
-    ESTIMATED, HAZARD_COLORS, MEASURED, apply_filters, decorate, download, footer, km_text,
-    load_albedo, load_daily_check, load_hazardous, load_orbit_info, load_passes, load_removed,
-    load_sentry, look_up_picker, moon_times, open_object, optional, pass_table, safety_line,
-    size_words, warm_jpl_lists
+    BASIC_COLUMNS, ESTIMATED, FT_PER_M, HAZARD_COLORS, MEASURED, apply_filters, decorate, download,
+    filter_bar, footer, imperial, km_text, load_albedo, load_daily_check, load_hazardous,
+    load_orbit_info, load_passes, load_removed, load_sentry, m_text, moon_times, open_object,
+    optional, pass_table, safety_line, size_unit, size_words, warm_jpl_lists
 )
+from ui.calendar import calendar_buttons
 from ui.flyby_ui import home_flyby
 
 
@@ -46,6 +47,7 @@ def passes_view(view, start, end, today):
         except Exception:
             pass
 
+    filter_bar()
     df = apply_filters(df)
     if df.empty:
         st.info("No asteroids match these filters. Try a wider date range or turn a filter off.")
@@ -78,18 +80,24 @@ def passes_view(view, start, end, today):
                 st.subheader(f"Closest still to come by {end:%b} {end.day}")
                 st.markdown(describe(nearest) + ".")
                 home_flyby(nearest)
-                st.button(f"Open {nearest['name']}", key="home_open", on_click=open_object,
-                          args=(nearest["des"],))
+                o1, o2 = st.columns(2)
+                o1.button(f"More about {nearest['name']}", key="home_open", on_click=open_object,
+                          args=(nearest["des"], f"{nearest['approach_time']:%Y-%m-%d}"), width="stretch")
+                with o2:
+                    calendar_buttons(nearest, key="home_cal")
             with second:
                 st.subheader("Coming up next")
-                st.caption(f"Soonest first. Times are {tz_label}.")
-                for _, r in upcoming.head(6).iterrows():
+                st.caption(f"Soonest first. Times are {tz_label}. Click a name to open its page.")
+                for i, (_, r) in enumerate(upcoming.head(6).iterrows()):
                     size = size_words(r) or r["kind"].lower()
                     flags = (" · potentially hazardous" if r["hazardous"] else "") + \
                             (" · on the impact risk list" if r["on_sentry_list"] else "")
-                    st.markdown(f"**{r['countdown']}** · {r['when']:%b %d, %H:%M} · **{r['name']}**  \n"
-                                f"{moon_times(r['miss_ld'])[0].upper() + moon_times(r['miss_ld'])[1:]} "
-                                f"({km_text(r['miss_km'])}) · {size}{flags}")
+                    with st.container(key=f"next_row_{i}"):
+                        st.button(f"**{r['name']}**", key=f"next_open_{i}", type="tertiary",
+                                  on_click=open_object, args=(r["des"], f"{r['approach_time']:%Y-%m-%d}"))
+                        st.markdown(f"{r['countdown']} · {r['when']:%b %d, %H:%M}  \n"
+                                    f"{moon_times(r['miss_ld'])[0].upper() + moon_times(r['miss_ld'])[1:]} "
+                                    f"({km_text(r['miss_km'])}) · {size}{flags}")
                 if len(upcoming) > 6:
                     st.caption(f"And {len(upcoming) - 6} more, in the table further down.")
         else:
@@ -102,12 +110,11 @@ def passes_view(view, start, end, today):
     c1.metric("Passes", f"{len(df):,}")
     c2.metric("Closer than the Moon", f"{int((df['miss_ld'] < 1).sum()):,}")
     closest = df.loc[df["miss_ld"].idxmin()]
-    c3.metric("Closest", f"{closest['miss_km'] / 1e6:.2f}M km" if closest["miss_km"] >= 1e6
-              else f"{closest['miss_km']:,.0f} km", help="From Earth's center. M means million.")
+    c3.metric("Closest", km_text(closest["miss_km"]), help="From Earth's center.")
     c3.caption(f"{closest['name']}, {moon_times(closest['miss_ld'])}")
     if df["size_best_m"].notna().any():
         biggest = df.loc[df["size_best_m"].idxmax()]
-        c4.metric("Largest", f"{biggest['size_best_m']:,.0f} m")
+        c4.metric("Largest", m_text(biggest["size_best_m"]))
         c4.caption(f"{biggest['name']}, {'measured' if biggest['size_measured'] else 'estimated'}")
 
     # hazard and impact risk counts, always with what they mean
@@ -132,7 +139,7 @@ def passes_view(view, start, end, today):
         else:
             risk.append("none are on JPL's impact risk list")
     if risk:
-        st.caption("Of these, " + ". ".join(risk) + ".")
+        st.caption("Of these, " + ". ".join(r[0].upper() + r[1:] if i else r for i, r in enumerate(risk)) + ".")
 
     close = df[df["miss_ld"] < 1]
     if not close.empty and close["found_days_before"].notna().any():
@@ -145,14 +152,17 @@ def passes_view(view, start, end, today):
     # ---- coming up: the rest -----------------------------------------------------
     if view == "next":
         if not upcoming.empty:
-            look_up_picker(upcoming, "next_pick", "See full details for any asteroid or comet still to pass in these dates")
             with st.expander(f"All {len(upcoming)} passes still to come, as a table"):
                 pass_table(upcoming, ["countdown", "name", "kind", "miss_ld", "miss_km", "size_best_m",
                                       "size_source", "speed_kms", "hazardous", "sentry_status",
-                                      "orbit_quality", "found", "time_sigma"], tz_label, key="next_table")
+                                      "orbit_quality", "found", "time_sigma"], tz_label, key="next_table",
+                           basic=["countdown"] + BASIC_COLUMNS)
+        return footer(fetched_at)
 
+    st.segmented_control("Show as", ["table", "charts"], key="layout", required=True,
+                         format_func={"table": "Table", "charts": "Charts"}.get)
     # ---- charts ----------------------------------------------------------------
-    elif view == "charts":
+    if st.session_state["layout"] == "charts":
         st.subheader("Miss distance vs size")
         st.caption(
             "Most of these asteroids have never been measured. For those, size is estimated from "
@@ -163,7 +173,11 @@ def passes_view(view, start, end, today):
             + (" Comets are left out, because their brightness comes mostly from gas and dust and "
                "doesn't give a size." if (df["kind"] == "Comet").any() else "")
         )
-        sized = df[df["size_best_m"].notna()]
+        sized = df[df["size_best_m"].notna()].copy()
+        if imperial():      # the chart reads in feet; the column names stay as they are
+            for col in ("size_best_m", "diameter_min_m", "diameter_max_m", "diameter_measured_m",
+                        "diameter_sigma_m"):
+                sized[col] = sized[col].astype(float) * FT_PER_M
         est = sized["size_source"] == ESTIMATED
         sigma = sized["diameter_sigma_m"].astype(float).fillna(0)
         fig = px.scatter(
@@ -178,13 +192,14 @@ def passes_view(view, start, end, today):
                         "diameter_min_m": ":,.0f", "diameter_max_m": ":,.0f",
                         "diameter_measured_m": ":,.0f", "impact_odds": True, "orbit_quality": True,
                         "miss_ld": ":.3f", "size_best_m": False, "hazard_label": False, "size_source": True},
-            labels={"miss_ld": "Distance (× Moon's distance)", "size_best_m": "Diameter (m)",
+            labels={"miss_ld": "Distance (× Moon's distance)", "size_best_m": f"Diameter ({size_unit()})",
                     "hazard_label": "", "size_source": "Size", "when": f"Closest approach ({tz_label})",
-                    "time_sigma": "Timing uncertainty", "miss_km": "Miss distance (km)",
+                    "time_sigma": "Timing uncertainty", "miss_km": "Miss distance (km, from Earth's center)",
                     "miss_min_ld": "Could be as close as (× Moon's)", "miss_max_ld": "Or as far as (× Moon's)",
                     "speed_kms": "Speed relative to Earth (km/s)", "orbit_quality": "Orbit quality",
-                    "diameter_min_m": "Estimate, min (m)", "diameter_max_m": "Estimate, max (m)",
-                    "diameter_measured_m": "Measured (m)", "impact_odds": "Impact odds"},
+                    "diameter_min_m": f"Estimate, min ({size_unit()})",
+                    "diameter_max_m": f"Estimate, max ({size_unit()})",
+                    "diameter_measured_m": f"Measured ({size_unit()})", "impact_odds": "Impact odds"},
             log_x=True, log_y=True,
         )
         fig.update_traces(marker=dict(size=9))
@@ -201,7 +216,7 @@ def passes_view(view, start, end, today):
         if not sized.empty:
             big, near_ = sized.loc[sized["size_best_m"].idxmax()], sized.loc[sized["miss_ld"].idxmin()]
             st.caption(f"Chart summary: {len(sized)} passes with a size. Sizes run from about "
-                       f"{sized['size_best_m'].min():,.0f} m to {big['size_best_m']:,.0f} m ({big['name']}). "
+                       f"{sized['size_best_m'].min():,.0f} {size_unit()} to {big['size_best_m']:,.0f} {size_unit()} ({big['name']}). "
                        f"The closest is {near_['name']} at {near_['miss_ld']:.2f} times the Moon's distance. "
                        f"{int((sized['miss_ld'] < 1).sum())} are closer than the Moon.")
 
@@ -260,16 +275,14 @@ def passes_view(view, start, end, today):
                    f"{days_.iloc[0]} passes.")
 
     # ---- full table --------------------------------------------------------------
-    elif view == "table":
+    else:
         st.subheader("All passes, largest first")
-        st.caption("Click a column header to sort by it.")
         pass_table(df, ["name", "kind", "time_sigma", "miss_ld", "miss_min_ld", "miss_max_ld", "miss_km",
                         "speed_kms", "speed_inf_kms", "size_best_m", "size_source", "diameter_min_m",
                         "diameter_max_m", "hazardous", "sentry_status", "impact_odds", "if_it_hit", "torino_max",
                         "palermo_cum", "orbit_quality", "found", "data_arc_days", "in_neows", "jpl_url"],
-                   tz_label, key="all_table")
+                   tz_label, key="all_table", basic=BASIC_COLUMNS + ["speed_kms"])
         download(df, fetched_at, f"close_approaches_{start}_{end}",
                  "Distances from Earth's center. 3-sigma ranges from JPL. Estimated sizes assume albedo 0.05 to 0.25.")
-        look_up_picker(df, "all_pick", "See full details for any asteroid or comet in this list")
 
     footer(fetched_at)

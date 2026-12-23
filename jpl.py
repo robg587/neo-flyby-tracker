@@ -378,6 +378,26 @@ def fetch_hazardous(session=None):
     return set(df["full_name"])
 
 
+def fetch_names(session=None):
+    """Every named asteroid or comet in JPL's database, as {name: (designation, is_neo)}, for
+    suggesting the right spelling when a search finds nothing."""
+    df = _sbdb_query({"fields": "name,pdes,neo", "sb-cdata": json.dumps({"AND": ["name|DF"]})},
+                     session, "names")
+    return {str(n).strip(): (str(d).strip(), str(neo) == "Y")
+            for n, d, neo in zip(df["name"], df["pdes"], df["neo"]) if str(n).strip()}
+
+
+def suggest_names(query, names, n=4):
+    """Close spellings of query among names, near Earth objects first."""
+    import difflib
+    q = query.strip().title()
+    if not q or not names:
+        return []
+    hits = difflib.get_close_matches(q, names.keys(), n=12, cutoff=0.72)
+    hits.sort(key=lambda h: (not names[h][1], -difflib.SequenceMatcher(None, q, h).ratio()))
+    return [(h, names[h][0]) for h in hits[:n]]
+
+
 def fetch_albedo(session=None):
     """Measured albedo for every near Earth object that has one, keyed by full name."""
     df = _sbdb_query({"fields": "full_name,albedo", "sb-group": "neo",

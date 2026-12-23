@@ -155,8 +155,8 @@ def test_filters_come_from_the_page_address(monkeypatch, tmp_path):
     assert metrics(at)["Passes"] == "1"
     at = run(monkeypatch, tmp_path, params={"maxld": "1"})
     assert metrics(at)["Passes"] == "1"
-    at = run(monkeypatch, tmp_path, params={"q": "wt24"})
-    assert metrics(at)["Passes"] == "1"
+    at = run(monkeypatch, tmp_path, params={"q": "wt24"})       # old name filter links open the search
+    assert at.session_state["view"] == "object" and at.session_state["obj"] == "wt24"
     at = run(monkeypatch, tmp_path, params={"minm": "400"})
     assert metrics(at)["Passes"] == "1"
 
@@ -272,6 +272,7 @@ def test_impact_odds_come_with_context(monkeypatch, tmp_path):
     at = run(monkeypatch, tmp_path)
     assert any("Torino scale, meaning no hazard" in c.value for c in at.caption)
     at = run(monkeypatch, tmp_path, params={"v": "table"})
+    at.toggle(key="all_table_all").set_value(True).run()       # the extra columns are one switch away
     df = at.dataframe[0].value
     row = df[df["name"] == "2026 AB"].iloc[0]
     assert row["impact_odds"] == "1 in 1,000" and row["if_it_hit"] != ""
@@ -285,7 +286,7 @@ def test_home_page_has_safety_line_and_flyby(monkeypatch, tmp_path):
     assert "No known asteroid has a meaningful chance of hitting Earth" in text(at)
     specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
     assert any(f.get("frames") for f in specs)          # the flyby plays on the home page
-    assert any(b.label.startswith("Open ") for b in at.button)
+    assert any(b.label.startswith("More about ") for b in at.button)
 
 
 def test_safety_line_when_something_is_rated():
@@ -380,3 +381,84 @@ def test_home_extent_frames_the_pass():
     assert home_extent(543_000) >= 1.25 * LD_KM          # the Moon's circle always fits
     assert home_extent(38_000) < 100_000                 # a very close pass is a close up
     assert 1.25 * 3e7 <= home_extent(3e7) <= 1.6 * 3e7   # a far one still shows its closest point
+
+
+def test_menu_names_and_old_links(monkeypatch, tmp_path):
+    from ui.core import VIEW_HELP, VIEWS
+    assert list(VIEWS.values()) == ["This week", "All passes", "Near the Moon", "Late discoveries",
+                                    "Famous flybys", "Sky watching", "About"]
+    assert set(VIEW_HELP) == set(VIEWS)
+    at = run(monkeypatch, tmp_path, params={"v": "charts"})         # Charts is now part of All passes
+    assert at.session_state["view"] == "table" and at.session_state["layout"] == "charts"
+    assert not at.exception
+
+
+def test_tables_start_simple(monkeypatch, tmp_path):
+    from ui.core import BASIC_COLUMNS
+    at = run(monkeypatch, tmp_path, params={"v": "table"})
+    cols = set(at.dataframe[0].value.columns)
+    assert cols == {"when", *BASIC_COLUMNS, "speed_kms"}
+
+
+def test_filter_note_and_clear(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "table", "haz": "1"})
+    assert any(m.value.startswith("Showing only potentially hazardous") for m in at.markdown)
+    at.button(key="clear_filters").click().run()
+    assert not at.session_state["haz"]
+    assert not any(m.value.startswith("Showing only") for m in at.markdown)
+
+
+def test_search_opens_the_object_and_back_returns(monkeypatch, tmp_path):
+    at = run(monkeypatch, tmp_path, params={"v": "famous"})
+    at.text_input(key="find").set_value("33342").run()
+    assert at.session_state["view"] == "object" and at.session_state["obj"] == "33342"
+    assert not at.exception
+    assert any("next passes Earth" in m.value or "last passed" in m.value for m in at.markdown)
+    at.button(key="back").click().run()
+    assert at.session_state["view"] == "famous"
+
+
+def test_misspelling_suggests_names():
+    names = {"Apophis": ("99942", True), "Alois": ("3045", False), "Bennu": ("101955", True)}
+    assert jpl.suggest_names("apofis", names)[0] == ("Apophis", "99942")
+    assert jpl.suggest_names("bennue", names)[0] == ("Bennu", "101955")
+    assert jpl.suggest_names("zzzz", names) == []
+
+
+def test_miles(monkeypatch, tmp_path):
+    from ui import core
+    monkeypatch.setattr(core, "imperial", lambda: True)
+    assert core.km_text(38_000) == "23,612 miles"
+    assert core.km_text(16_093_440) == "10.00 million miles"
+    assert core.m_text(340) == "1,115 ft"
+    assert core.approx_dist(38_000) == "23,600 miles"
+    vals, text = core.dist_ticks(100 * core.KM_PER_MILE)
+    assert text[1] == "50" and abs(vals[1] - 50 * core.KM_PER_MILE) < 1e-6
+
+
+def test_plain_directions():
+    from ui.object_view import plain_direction
+    assert plain_direction(135, 30).startswith("Look southeast, about a third of the way up")
+    assert plain_direction(0, 5).startswith("Look north, just above the horizon")
+    assert "almost straight overhead" in plain_direction(200, 85)
+
+
+def test_short_names():
+    from ui.object_view import short_name
+    assert short_name("99942 Apophis") == "Apophis"
+    assert short_name("(2024 YR4)") == "2024 YR4"
+    assert short_name("1P/Halley") == "1P/Halley"
+
+
+def test_calendar_file():
+    import pandas as pd
+    from ui.calendar import google_link, ics
+    row = pd.Series({"des": "99942", "name": "Apophis", "miss_km": 38_011.0, "miss_ld": 0.0989,
+                     "approach_utc": pd.Timestamp("2029-04-13 21:46", tz="UTC"),
+                     "approach_time": pd.Timestamp("2029-04-13 21:47"), "size_best_m": 340.0,
+                     "size_measured": True})
+    text = ics(row).decode()
+    assert "DTSTART:20290413T214600Z" in text and "SUMMARY:Apophis passes Earth" in text
+    assert "obj=99942&pass=2029-04-13" in text.replace("\r\n ", "")
+    assert all(len(line.encode()) <= 75 for line in text.split("\r\n"))
+    assert "dates=20290413T214600Z%2F20290413T220100Z" in google_link(row)

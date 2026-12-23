@@ -25,10 +25,19 @@ LD_KM = neo.LUNAR_DISTANCE_KM
 # The NeoWs cross-check runs once a day on a fixed eight week window around today, shared by
 # every visitor, so the NASA key is used about eight times a day whatever the traffic.
 CHECK_BEFORE_DAYS, CHECK_AFTER_DAYS = 28, 27
-VIEWS = {"next": "Coming up", "charts": "Charts", "table": "All passes", "moon": "Moon",
-         "late": "Found late", "famous": "Famous passes", "sky": "Visible", "object": "Look up",
-         "about": "About"}
-DATED_VIEWS = ("next", "charts", "table", "moon")
+# The menu. An asteroid's own page ("object") is reached by search or by clicking, not from here.
+VIEWS = {"next": "This week", "table": "All passes", "moon": "Near the Moon",
+         "late": "Late discoveries", "famous": "Famous flybys", "sky": "Sky watching", "about": "About"}
+VIEW_HELP = {
+    "next": "What's passing Earth in the next 7 days, or the dates you pick, with the closest one played out.",
+    "table": "Every asteroid and comet passing in the dates you pick, as a table you can sort or as charts.",
+    "moon": "Asteroids passing near the Moon in the dates you pick, measured from the Moon's center.",
+    "late": "How many close passes in the last year were only spotted after they had gone by.",
+    "famous": "A few flybys worth knowing about, past and future, each with its own page.",
+    "sky": "The brightest asteroids passing in the next 30 days, and what you'd need to see each one.",
+    "about": "Where the data comes from, today's cross-check, every term explained, and privacy.",
+}
+DATED_VIEWS = ("next", "table", "moon")
 TZ = {"local": "My local time", "utc": "UTC", "tdb": "TDB (JPL's time scale)"}
 SOURCE = ("JPL Solar System Dynamics and CNEOS, close approach database "
           "(https://ssd-api.jpl.nasa.gov/cad.api)")
@@ -77,6 +86,11 @@ def load_daily_check(day):
     neows = neo.fetch_range(start, end)
     df, report, warnings = crosscheck.compare(df, neows, resolve=lambda n: resolve(tuple(n)))
     return df[["des", "approach_time", "in_neows"]], report, warnings, (start, end)
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def load_names():
+    return jpl.fetch_names()
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False, max_entries=200)
@@ -158,11 +172,65 @@ def csv_with_source(table, fetched_at, note):
     return out.to_csv(index=False).encode()
 
 
+KM_PER_MILE = 1.609344
+FT_PER_M = 3.280839895
+
+
+def imperial():
+    """True when the reader picked miles. Everything is stored in km and m, and converted
+    only for display."""
+    try:
+        return st.session_state.get("units") == "mi"
+    except Exception:
+        return False
+
+
+def dist_unit():
+    return "miles" if imperial() else "km"
+
+
+def to_dist(km):
+    """km in the reader's unit, as a number."""
+    return km / KM_PER_MILE if imperial() else km
+
+
 def km_text(km):
-    """11,740 km, or 1.02 million km."""
+    """11,740 km or 1.02 million km, or the same in miles."""
     if km is None or not np.isfinite(km):
         return "unknown"
-    return f"{km:,.0f} km" if km < 1e6 else f"{km / 1e6:.2f} million km"
+    d, unit = to_dist(km), dist_unit()
+    return f"{d:,.0f} {unit}" if d < 1e6 else f"{d / 1e6:.2f} million {unit}"
+
+
+def approx_dist(km):
+    """A rounded figure for text that says "about": 38,000 km, or 23,600 miles."""
+    d = to_dist(km)
+    if d >= 1e6:
+        return f"{d / 1e6:.1f} million {dist_unit()}"
+    digits = max(0, len(f"{d:.0f}") - 3)
+    return f"{round(d, -digits):,.0f} {dist_unit()}"
+
+
+def size_unit():
+    return "ft" if imperial() else "m"
+
+
+def to_size(m):
+    return m * FT_PER_M if imperial() else m
+
+
+def m_text(m):
+    """340 m, or 1,115 ft."""
+    if m is None or not np.isfinite(m):
+        return "unknown"
+    return f"{to_size(m):,.0f} {size_unit()}"
+
+
+def speed_text(kms):
+    """7.4 km/s, or 4.6 miles/s."""
+    if kms is None or not np.isfinite(kms):
+        return "unknown"
+    return f"{kms / KM_PER_MILE:.1f} miles/s" if imperial() else f"{kms:.1f} km/s"
 
 
 def km_ticks(top):
@@ -184,6 +252,17 @@ def km_ticks(top):
     return vals, [words(v) for v in vals]
 
 
+def dist_ticks(top_km):
+    """km_ticks in the reader's unit: tick positions in km, labels in km or miles."""
+    vals, text = km_ticks(to_dist(top_km))
+    return [v * KM_PER_MILE if imperial() else v for v in vals], text
+
+
+def whole_dist(km):
+    """38,000 km or 23,612 miles, never 'million'. For chart labels and exact figures."""
+    return f"{to_dist(km):,.0f} {dist_unit()}"
+
+
 def size_words(row):
     """The size as honestly as the data allows: a measured size as one number, an estimate from
     brightness as its range, then a familiar thing of about the middle size. Empty for comets
@@ -192,11 +271,14 @@ def size_words(row):
     if not np.isfinite(best):
         return ""
     like = jpl.size_comparison(best)
+    if imperial() and best >= 600:    # big ones are compared by width, not by a landmark
+        like = f"about {best / 1000 / KM_PER_MILE:.1f} miles across"
+    unit = size_unit()
     if bool(row.get("size_measured")):
-        return f"{best:,.0f} m across, {like}"
+        return f"{to_size(best):,.0f} {unit} across, {like}"
     lo, hi = _num(row.get("diameter_min_m")), _num(row.get("diameter_max_m"))
     if np.isfinite(lo) and np.isfinite(hi):
-        return f"roughly {lo:,.0f} to {hi:,.0f} m across, {like}"
+        return f"roughly {to_size(lo):,.0f} to {to_size(hi):,.0f} {unit} across, {like}"
     return like
 
 
@@ -267,16 +349,65 @@ def warm_jpl_lists(today):
                                                   jpl.fetch_orbit_info)]
 
 
-def open_object(des, pass_day=""):
-    st.session_state["view"] = "object"
-    st.session_state["obj"] = des
-    st.session_state["pass"] = pass_day      # YYYY-MM-DD, or "" for the default pass
+def open_object(des, pass_day="", jump=""):
+    """Open an asteroid's own page. Remembers where the reader came from, for the Back link.
+    jump names a section to scroll to once the page has drawn, such as "see"."""
+    ss = st.session_state
+    if ss.get("view") != "object":
+        ss["back_to"] = ss.get("view", "next")
+    ss["view"] = "object"
+    ss["nav"] = None                  # no menu item is lit while an asteroid's page is open
+    ss["obj"] = des
+    ss["pass"] = pass_day             # YYYY-MM-DD, or "" for the default pass
+    ss["jump"] = jump
+    ss["table_nonce"] = ss.get("table_nonce", 0) + 1     # clears row selections in every table
+
+
+def go_to(view):
+    ss = st.session_state
+    ss["view"] = view
+    ss["nav"] = view
+
+
+FILTER_DEFAULTS = {"haz": False, "sentry": False, "maxld": 0.0, "minm": 0.0}
+
+
+def clear_filters():
+    st.session_state.update(FILTER_DEFAULTS)
+
+
+def filter_bar(note_dist=True):
+    """The filters, in a button above the list, and a plain note of any that are on, so a
+    forgotten filter can't quietly hide passes."""
+    ss = st.session_state
+    c1, c2, c3 = st.columns([1, 3, 1], vertical_alignment="center")
+    with c1.popover("Filter", icon=":material/filter_list:", width="stretch"):
+        st.toggle("Only potentially hazardous", key="haz",
+                  help="Asteroids about 140 m or larger whose orbits come within 7.5 million km "
+                       "of Earth's orbit. A label, not a prediction of impact.")
+        st.toggle("Only on JPL's impact risk list", key="sentry",
+                  help="Objects with a possible impact in the next 100 or so years that JPL "
+                       "hasn't yet ruled out.")
+        if note_dist:
+            st.number_input("Closer than (× the Moon's distance)", min_value=0.0, step=1.0, key="maxld",
+                            help="0 shows every pass, out to about 78 times the Moon's distance.")
+        st.number_input("At least this wide (m)", min_value=0.0, step=10.0, key="minm",
+                        help="Uses the measured size, or the middle of the estimate.")
+    on = []
+    if ss["haz"]:
+        on.append("only potentially hazardous")
+    if ss["sentry"]:
+        on.append("only on the impact risk list")
+    if note_dist and ss["maxld"] > 0:
+        on.append(f"closer than {ss['maxld']:g} × the Moon's distance")
+    if ss["minm"] > 0:
+        on.append(f"at least {ss['minm']:g} m wide")
+    if on:
+        c2.markdown("Showing " + ", ".join(on) + ".")
+        c3.button("Clear filters", on_click=clear_filters, icon=":material/close:", key="clear_filters")
 
 
 def apply_filters(df, use_distance=True):
-    q = st.session_state["q"].strip().lower()
-    if q:
-        df = df[df["full_name"].str.lower().str.contains(q, regex=False)]
     if st.session_state["haz"]:
         df = df[df["hazardous"]]
     if st.session_state["sentry"]:
@@ -358,16 +489,64 @@ PASS_COLUMNS = {
 }
 
 
-def pass_table(df, columns, tz_label, key):
-    shown = df[["when"] + columns].copy()
+BASIC_COLUMNS = ["name", "miss_ld", "miss_km", "size_best_m", "hazardous"]
+
+
+def _unit_columns(shown, config):
+    """Convert distances, sizes and speeds to miles, feet and miles/s for readers who picked miles."""
+    if not imperial():
+        return
+    if "miss_km" in shown:
+        shown["miss_km"] = (shown["miss_km"] / KM_PER_MILE).round().astype("Int64")
+        config["miss_km"] = st.column_config.NumberColumn(
+            "Distance (miles)", format="localized", help="At closest approach, from the center of Earth "
+            "(or the Moon, in the Near the Moon view). Earth's radius is 3,959 miles.")
+    for c, label in (("size_best_m", "Diameter (ft)"), ("diameter_min_m", "Estimate, min (ft)"),
+                     ("diameter_max_m", "Estimate, max (ft)")):
+        if c in shown:
+            shown[c] = shown[c] * FT_PER_M
+            config[c] = st.column_config.NumberColumn(label, format="%.0f", help="Width in feet.")
+    for c, label in (("speed_kms", "Speed (miles/s)"), ("speed_inf_kms", "Speed without Earth's pull (miles/s)")):
+        if c in shown:
+            shown[c] = shown[c] / KM_PER_MILE
+            config[c] = st.column_config.NumberColumn(label, format="%.1f", help="Relative to Earth.")
+
+
+def pass_table(df, columns, tz_label, key, basic=None, on_open=None):
+    """A table of passes. With basic, it starts with those few columns and a switch shows the
+    rest. Clicking a row opens that object's page, or calls on_open(row) when given."""
+    if basic:
+        show_all = st.toggle("Show all columns", key=f"{key}_all",
+                             help="The full set of JPL's numbers, including uncertainty ranges, "
+                                  "impact risk, orbit quality and links.")
+        columns = columns if show_all else [c for c in basic if c in df.columns]
+    data = df.reset_index(drop=True)
+    shown = data[["when"] + columns].copy()
     if "miss_km" in shown:
         shown["miss_km"] = shown["miss_km"].round().astype("Int64")
     for c in ("hazardous", "in_neows"):    # a check for yes, blank for no, nothing to click
         if c in shown:
             shown[c] = shown[c].map(lambda v: "✓" if v is True or v == 1 else "")
     config = {c: PASS_COLUMNS[c] for c in columns if c in PASS_COLUMNS}
+    _unit_columns(shown, config)
     config["when"] = st.column_config.DatetimeColumn(f"Closest approach ({tz_label})", format="YYYY-MM-DD HH:mm")
-    st.dataframe(shown, hide_index=True, width="stretch", column_config=config, key=key)
+    nonce = st.session_state.get("table_nonce", 0)
+    wkey = f"{key}_{nonce}"
+
+    def opened():       # runs before the page redraws, so it may change the view
+        rows = st.session_state[wkey].selection.rows
+        if not rows:
+            return
+        row = data.iloc[rows[0]]
+        if on_open:
+            on_open(row)
+            st.session_state["table_nonce"] = nonce + 1
+        else:
+            open_object(row["des"], f"{row['approach_time']:%Y-%m-%d}")
+
+    st.dataframe(shown, hide_index=True, width="stretch", column_config=config,
+                 key=wkey, on_select=opened, selection_mode="single-row")
+    st.caption("Click a row's box to open it. Click a column header to sort.")
 
 
 def download(df, fetched_at, file_stem, note):
@@ -379,19 +558,6 @@ def download(df, fetched_at, file_stem, note):
                        file_name=f"{file_stem}.csv", mime="text/csv",
                        help="Every row includes the source, the retrieval time and JPL's orbit ID, "
                             "so the numbers can be traced and cited.")
-
-
-def look_up_picker(df, key, label):
-    """A list of the objects in df, and a button that opens the chosen one's own page."""
-    names = df.drop_duplicates("des")
-    if names.empty:
-        return
-    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-    pick = c1.selectbox(label, names["des"], key=key,
-                        format_func=dict(zip(names["des"], names["name"])).get,
-                        help="Opens that object's own page, with its size, orbit, every known "
-                             "pass from 1900 to 2200, and where to find it in the sky.")
-    c2.button("Open", key=f"{key}_go", on_click=open_object, args=(pick,), width="stretch")
 
 
 def _num(x):

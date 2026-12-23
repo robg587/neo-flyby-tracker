@@ -1,4 +1,4 @@
-"""Found late: how many of the year's closest passes were spotted only after they went by."""
+"""Late discoveries: how many of the year's closest passes were spotted only after they went by."""
 from datetime import timedelta
 
 import numpy as np
@@ -6,7 +6,7 @@ import plotly.express as px
 import streamlit as st
 
 import jpl
-from ui.core import (load_orbit_info, load_passes, look_up_picker, optional,
+from ui.core import (load_orbit_info, load_passes, optional,
                      pass_table, shown_times)
 
 BUCKETS = ["After it passed", "The same day", "1 to 7 days before", "8 to 30 days before",
@@ -29,7 +29,7 @@ def bucket(days):
 
 def late_view(today):
     start, end = today - timedelta(days=365), today - timedelta(days=1)
-    st.subheader("Found late")
+    st.subheader("Late discoveries")
     try:
         cad, fetched_at = load_passes(start, end)
     except Exception as e:
@@ -74,5 +74,4 @@ def late_view(today):
     if not late.empty:
         st.markdown("**The ones spotted after they passed, most recent first**")
         pass_table(late, ["name", "miss_ld", "miss_km", "size_best_m", "found"], tz_label, key="late_table")
-        look_up_picker(late, "late_pick", "See full details for any asteroid or comet in this list")
     st.caption(f"Data retrieved {fetched_at:%Y-%m-%d %H:%M} UTC from JPL.")
