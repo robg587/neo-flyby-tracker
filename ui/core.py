@@ -1,6 +1,7 @@
 """Shared pieces: constants, cached data loaders, formatting and table helpers."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -311,6 +312,25 @@ def feedback_url():
     return url if url and url.startswith("https://") else f"{REPO_URL}/issues/new"
 
 
+def code_version(root=Path(__file__).resolve().parent.parent):
+    """The commit the app is running, short form, read from the checkout's .git folder. Empty when
+    there's no .git folder. The live check after each push waits until this shows the new commit."""
+    git = root / ".git"
+    try:
+        head = (git / "HEAD").read_text().strip()
+        if not head.startswith("ref: "):
+            return head[:7]
+        ref = head[5:]
+        if (git / ref).exists():
+            return (git / ref).read_text().strip()[:7]
+        for line in (git / "packed-refs").read_text().splitlines():
+            if line.endswith(" " + ref):
+                return line.split()[0][:7]
+    except OSError:
+        pass
+    return ""
+
+
 def footer(fetched_at=None):
     st.divider()
     st.markdown(f"Built by [{AUTHOR}]({AUTHOR_URL}) · [Source code]({REPO_URL}) · "
@@ -321,6 +341,7 @@ def footer(fetched_at=None):
         "Horizons (ssd-api.jpl.nasa.gov, ssd.jpl.nasa.gov) and NASA NeoWs (api.nasa.gov). "
         "Distances are measured from the center of Earth or the Moon. One lunar distance is "
         "384,400 km. Ranges are JPL's 3-sigma values. " + DISCLAIMER
+        + (f" Version {code_version()}." if code_version() else "")
     )
 
 

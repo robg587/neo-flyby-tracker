@@ -50,3 +50,18 @@ def test_fresh_code_drops_changed_project_modules(tmp_path, monkeypatch):
     assert fresh_code.check() is True
     assert "fake_thing" not in sys.modules and "fresh_code" in sys.modules and "__main__" in sys.modules
     importlib.invalidate_caches()
+
+
+def test_code_version_reads_the_checkout(tmp_path):
+    from ui.core import code_version
+    git = tmp_path / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    (git / "refs" / "heads" / "main").write_text("cb0e8a3abcdef\n")
+    assert code_version(tmp_path) == "cb0e8a3"
+    (git / "refs" / "heads" / "main").unlink()
+    (git / "packed-refs").write_text("# pack-refs\n1234567deadbeef refs/heads/main\n")
+    assert code_version(tmp_path) == "1234567"
+    (git / "HEAD").write_text("abcdef0123\n")
+    assert code_version(tmp_path) == "abcdef0"
+    assert code_version(tmp_path / "nowhere") == ""

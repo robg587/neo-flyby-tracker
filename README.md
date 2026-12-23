@@ -35,7 +35,7 @@ Optionally add `FEEDBACK_URL = "https://..."` for the "Send feedback" link, such
 
 Streamlit passes top level secrets to the app as environment variables, so the code reads it the same way as the `.env` file. `.streamlit/secrets.toml` is in `.gitignore` so a local copy can't be committed.
 
-Streamlit Cloud deploys every push to `main`. After a push it kept old copies of the `ui/` modules in memory, so `fresh_code.py` drops the project's modules whenever a file on disk changes. When the tests pass on `main`, a GitHub job moves the `live` branch to that commit, and another opens the live app a couple of minutes later to check that the home page, the safety page and an asteroid page load. To keep untested code off the live site completely, redeploy the app from the `live` branch.
+Streamlit Cloud deploys every push to `main`. After a push it kept old copies of the `ui/` modules in memory, so `fresh_code.py` drops the project's modules whenever a file on disk changes. When the tests pass on `main`, a GitHub job moves the `live` branch to that commit, and another waits until the live footer shows that commit, then checks that the home page, the safety page and an asteroid page load. To keep untested code off the live site completely, redeploy the app from the `live` branch.
 
 ## Why JPL is the main source, not NeoWs
 
